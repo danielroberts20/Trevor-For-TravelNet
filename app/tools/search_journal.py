@@ -44,14 +44,15 @@ TOOL_DEFINITION = {
 }
 
 
-def describe_reliability(provenance: str, lag_days: int | None) -> str:
+def describe_reliability(provenance: str, lag_days: int | None, source: str | None = None) -> str:
     if provenance == "drafted_from_telemetry":
         return "unconfirmed draft generated from data, not Dan's own account"
     if provenance == "retro":
         lag = lag_days or 0
+        note = "; started from an AI draft built from recorded data, which Dan edited and confirmed" if source == "drafted" else ""
         if lag <= RELIABLE_LAG_DAYS:
-            return f"written {lag} day{'s' if lag != 1 else ''} after the fact, still fairly fresh"
-        return f"written {lag} days after the fact, reconstructed from memory (less reliable)"
+            return f"written {lag} day{'s' if lag != 1 else ''} after the fact, still fairly fresh{note}"
+        return f"written {lag} days after the fact, reconstructed from memory (less reliable){note}"
     return "written at the time"
 
 
@@ -80,7 +81,7 @@ def format_result(hit: dict) -> dict:
         "written_date": m.get("written_date"),
         "provenance": provenance,
         "lag_days": m.get("lag_days"),
-        "reliability": describe_reliability(provenance, m.get("lag_days")),
+        "reliability": describe_reliability(provenance, m.get("lag_days"), m.get("source")),
         "town": m.get("town"),
         "country": m.get("country"),
         "valence": m.get("valence"),
