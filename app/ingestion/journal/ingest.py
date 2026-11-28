@@ -27,20 +27,36 @@ import zipfile
 from pathlib import Path
 
 from ingestion.journal.parse import JournalEntry, parse_entry
+from ingestion.journal.mood import MoodMatch, find_mood
 from config import settings
 
 logger = logging.getLogger(__name__)
 
 
-def _build_metadata(entry: JournalEntry) -> dict:
+def _lookup_mood(entry: JournalEntry) -> "MoodMatch | None":
+    """Join HealthKit valence from TravelNet's DB. Never fatal: ingestion proceeds without it."""
+    from retrieval.db_client import _get_conn
+    try:
+        conn = _get_conn()
+        try:
+            return find_mood(conn, entry)
+        finally:
+            conn.close()
+    except Exception as e:
+        logger.warning(f"Mood join unavailable for {entry.filename}: {e}")
+        return None
+
+
+def _build_metadata(entry: JournalEntry, mood_match: "MoodMatch | None" = None) -> dict:
     """
     Flatten JournalEntry into a Chroma metadata dict.
     Chroma metadata values must be str, int, float, or bool — no None, no lists.
     Lists are joined as comma-separated strings.
     """
     meta = {
-        "date":       entry.timestamp_utc.date().isoformat(),
-        "utc_offset": entry.utc_offset_str,
+        "date":          entry.timestamp_local.date().isoformat(),  # local calendar day
+        "timestamp_utc": entry.timestamp_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "utc_offset":    entry.utc_offset_str,
     }
 
     if entry.location:
@@ -63,6 +79,15 @@ def _build_metadata(entry: JournalEntry) -> dict:
         if entry.mood.background_color:
             meta["mood_color"] = entry.mood.background_color
 
+    if mood_match:
+        meta["valence"] = mood_match.valence
+        meta["valence_class"] = mood_match.classification
+        # HealthKit is authoritative: it is complete where the HTML sidecar can be empty.
+        if mood_match.labels:
+            meta["mood_labels"] = ", ".join(mood_match.labels)
+        if mood_match.associations:
+            meta["mood_associations"] = ", ".join(mood_match.associations)
+
     if entry.energy is not None:
         meta["energy"] = entry.energy
     if entry.day_rating_raw is not None:
@@ -78,20 +103,22 @@ def _build_metadata(entry: JournalEntry) -> dict:
 
     return meta
 
-async def ingest_from_zip(zip_path: Path) -> None:
+async def ingest_from_zip(zip_path: Path, refresh: bool = False) -> None:
     """Extract zip to a temp directory and ingest. Cleans up after."""
     with tempfile.TemporaryDirectory() as tmp:
         with zipfile.ZipFile(zip_path) as zf:
             zf.extractall(tmp)
-        await ingest(Path(tmp))
+        await ingest(Path(tmp), refresh=refresh)
 
 
-async def ingest(input_dir: Path) -> None:
+async def ingest(input_dir: Path, refresh: bool = False) -> None:
+    """refresh=True re-parses and re-upserts entries that already exist
+    (use after parser or metadata changes)."""
     from retrieval.chroma_client import get_collection, Collection
     from llm.provider import get_provider
 
     collection = get_collection(Collection.JOURNAL)
-    existing_ids = set(collection.get()["ids"])
+    existing_ids = set() if refresh else set(collection.get()["ids"])
 
     # Support both structured (Entries/ subdir) and flat layouts
     entries_dir = input_dir / "Entries"
@@ -130,7 +157,7 @@ async def ingest(input_dir: Path) -> None:
             excluded += 1
             continue
 
-        entry_date = entry.timestamp_utc.date().isoformat()
+        entry_date = entry.timestamp_local.date().isoformat()
         if entry_date < settings.travel_start_date:
             logger.debug(f"SKIP {html_path.name}: before travel start ({entry_date})")
             excluded += 1
@@ -156,7 +183,7 @@ async def ingest(input_dir: Path) -> None:
         for entry_id, entry in new_entries:
             try:
                 embedding = await provider.embed(entry.journal_prose)
-                metadata = _build_metadata(entry)
+                metadata = _build_metadata(entry, _lookup_mood(entry))
                 collection.upsert(
                     ids=[entry_id],
                     documents=[entry.journal_prose],
@@ -183,11 +210,13 @@ if __name__ == "__main__":
     parser.add_argument("--input", required=True,
         help="Path to journal export directory (containing Entries/ and Resources/) "
              "or use --zip for a zip file")
+    parser.add_argument("--refresh", action="store_true",
+        help="Re-ingest entries that already exist (after parser/metadata changes)")
     parser.add_argument("--zip", dest="use_zip", action="store_true",
         help="Treat --input as a zip file path rather than a directory")
     args = parser.parse_args()
 
     if args.use_zip:
-        asyncio.run(ingest_from_zip(Path(args.input)))
+        asyncio.run(ingest_from_zip(Path(args.input), refresh=args.refresh))
     else:
-        asyncio.run(ingest(Path(args.input)))
+        asyncio.run(ingest(Path(args.input), refresh=args.refresh))
