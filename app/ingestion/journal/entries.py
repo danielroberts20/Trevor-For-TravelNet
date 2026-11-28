@@ -18,6 +18,10 @@ from datetime import date
 logger = logging.getLogger(__name__)
 
 
+def _ordinal(iso: str) -> int:
+    return date.fromisoformat(iso).toordinal()
+
+
 def embedding_text(e: dict) -> str:
     start, end = e["covers_start"], e["covers_end"]
     try:
@@ -39,6 +43,9 @@ def build_metadata(e: dict, content_hash: str) -> dict:
     meta = {
         "date": e["covers_start"],           # the day the entry is ABOUT
         "date_end": e["covers_end"],
+        # Chroma range filters are numeric-only, so dates also exist as day ordinals.
+        "date_ord": _ordinal(e["covers_start"]),
+        "date_end_ord": _ordinal(e["covers_end"]),
         "written_date": e["local_date"],
         "timestamp_utc": e["ts_utc"],
         "provenance": e["provenance"],

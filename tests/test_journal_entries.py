@@ -1,6 +1,6 @@
 """Apple import payloads and indexing of entries pushed by TravelNet."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -59,6 +59,7 @@ def test_embedding_text_header():
 def test_metadata_is_chroma_safe_and_dates_are_the_day_covered():
     m = build_metadata(_e(lag_days=None, rating=None), "h")
     assert m["date"] == "2026-09-04" and m["valence"] == 0.5 and m["mood_labels"] == "content"
+    assert m["date_ord"] == m["date_end_ord"] == date(2026, 9, 4).toordinal()   # numeric, for range filters
     assert all(isinstance(v, (str, int, float, bool)) for v in m.values())   # no None / lists
     assert "day_rating" not in m and "lag_days" not in m
 

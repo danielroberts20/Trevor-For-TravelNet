@@ -14,6 +14,7 @@ emit status events while polling compute.manager.is_pc_active(), then
 stream the LLM response once online. See app/llm/ollama.py for the TODO.
 """
 
+import inspect
 import logging
 
 from llm.ollama import ComputeWarmingUp
@@ -113,6 +114,8 @@ async def _run_turn(messages: list[dict], provider, temperature: float) -> str:
             messages.append(result["assistant_message"])
             for tool_call in result["tool_calls"]:
                 tool_result = _dispatch_tool(tool_call)
+                if inspect.isawaitable(tool_result):    # search_journal / search_docs are async
+                    tool_result = await tool_result
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
