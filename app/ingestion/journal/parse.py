@@ -16,7 +16,8 @@ Filename encoding:
     The filename is the authoritative timestamp source. The UTC offset is
     encoded explicitly (e.g. +0100), enabling exact UTC conversion regardless
     of where in the world the entry was written. The pageHeader and title divs
-    are display text only.
+    are display text only. NOTE: the leading date is the UTC date and the clock
+    time is local, so the local date is derived, not read (see _parse_filename).
 
     Pattern: YYYY-MM-DD_YYYY-MM-DD-DDD_HH_MM_SS_+HHMM.html
     Example: 2026-04-12_2026-04-12-Sun_17_57_32_+0100.html
@@ -156,14 +157,26 @@ def _parse_filename(filename: str) -> tuple[datetime, datetime, str]:
 
     date_str, hh, mm, ss, offset_str = m.group(1), m.group(2), m.group(3), m.group(4), m.group(5)
 
-    # Parse naive local datetime
-    local_dt = datetime.strptime(f"{date_str} {hh}:{mm}:{ss}", "%Y-%m-%d %H:%M:%S")
-
     # Parse UTC offset string → timedelta
     sign = 1 if offset_str[0] == "+" else -1
     offset_hours = int(offset_str[1:3])
     offset_mins = int(offset_str[3:5])
     utc_offset = timedelta(hours=sign * offset_hours, minutes=sign * offset_mins)
+
+    # The leading date in the filename is the UTC date of the entry, while the
+    # HH_MM_SS clock time is LOCAL (verified against HealthKit state-of-mind
+    # timestamps). Pairing them naively is a day out for any entry whose local
+    # date differs from its UTC date (e.g. an evening entry in the Americas).
+    # So find the local date whose UTC instant falls on the filename's date.
+    # Falls back to the filename date as local if none does.
+    clock = datetime.strptime(f"{hh}:{mm}:{ss}", "%H:%M:%S").time()
+    file_date = datetime.strptime(date_str, "%Y-%m-%d").date()
+    local_dt = datetime.combine(file_date, clock)
+    for delta_days in (0, -1, 1):
+        candidate = datetime.combine(file_date + timedelta(days=delta_days), clock)
+        if (candidate - utc_offset).date() == file_date:
+            local_dt = candidate
+            break
 
     # Convert to UTC-aware datetime
     utc_dt = (local_dt - utc_offset).replace(tzinfo=timezone.utc)

@@ -38,18 +38,17 @@ def get_collection(name: Collection, client=None):
     )
 
 
-def search(name: Collection, query_embedding: list[float], n_results: int = 5) -> list[dict]:
+def search(name: Collection, query_embedding: list[float], n_results: int = 5, where: dict | None = None) -> list[dict]:
     """
-    Return the top-N journal chunks most similar to the query embedding.
-    Each result includes the document text and its metadata.
+    Return the top-N chunks most similar to the query embedding.
+    Each result has the chunk id (so answers can cite it), its text, metadata and cosine distance.
+    `where` is an optional Chroma metadata filter. Note that Chroma range operators ($gte/$lte)
+    only work on numbers, so dates are filtered via numeric ordinals stored in the metadata.
     """
-    # TODO: implement
-    # collection = get_collection()
-    # results = collection.query(query_embeddings=[query_embedding], n_results=n_results)
-    # return [{"text": doc, "metadata": meta}
-    #         for doc, meta in zip(results["documents"][0], results["metadatas"][0])]
-    client = get_client()
-    collection = get_collection(name, client)
-    results = collection.query(query_embeddings=[query_embedding], n_results=n_results)
-    return [{"text": doc, "metadata": meta} 
-            for doc, meta in zip(results["documents"][0], results["metadatas"][0])]
+    collection = get_collection(name, get_client())
+    kwargs = {"where": where} if where else {}
+    results = collection.query(query_embeddings=[query_embedding], n_results=n_results,
+                               include=["documents", "metadatas", "distances"], **kwargs)
+    return [{"id": i, "text": doc, "metadata": meta, "distance": dist}
+            for i, doc, meta, dist in zip(results["ids"][0], results["documents"][0],
+                                          results["metadatas"][0], results["distances"][0])]
