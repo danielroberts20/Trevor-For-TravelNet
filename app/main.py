@@ -19,6 +19,9 @@ from api.ingest import router as ingest_router
 from api.journal import router as journal_router
 
 configure_logging()
+# chromadb 0.5.5 calls posthog.capture() with the old signature; with a newer posthog every client
+# creation logs a harmless "Failed to send telemetry event" ERROR even though telemetry is disabled.
+logging.getLogger("chromadb.telemetry.product.posthog").setLevel(logging.CRITICAL)
 logger = logging.getLogger(__name__)
 
 
