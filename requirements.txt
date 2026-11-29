@@ -10,3 +10,4 @@ openai==2.30.0
 anthropic==0.89.0
 bs4==0.0.2
 sqlparse==0.5.5
+posthog<6   # chromadb 0.5.5 is incompatible with posthog>=6 (telemetry ERROR spam)
