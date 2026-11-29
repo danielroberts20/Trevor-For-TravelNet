@@ -30,6 +30,12 @@ class Settings(BaseSettings):
     db_path: str = Field(alias="DB_PATH")
     chroma_path: str = Field(alias="CHROMA_PATH")
 
+    # Model for the journal interview and drafts only (empty = use the provider's default model).
+    # A larger model than the everyday chat one: interviews need multi-step lookups.
+    journal_model: str = Field(default="", alias="JOURNAL_MODEL")
+    # Some newer models reject function tools unless this is "none" (chat-completions API). Empty = not sent.
+    journal_reasoning_effort: str = Field(default="", alias="JOURNAL_REASONING_EFFORT")
+
     # Ingestion filter
     travel_start_date: str = Field(alias="TRAVEL_START_DATE")
 

@@ -14,6 +14,8 @@ class AnthropicProvider(BaseLLMProvider):
         messages: list[dict],
         tools: list[dict] | None = None,
         temperature: float = 0.7,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict:
         # TODO: implement using anthropic.AsyncAnthropic
         # Note: Anthropic uses "tools" with input_schema rather than OpenAI's "parameters"

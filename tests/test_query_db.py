@@ -188,3 +188,20 @@ class TestQueryDbSqlErrors:
             result = query("SELECT id FROM nonexistent_table")
         assert isinstance(result["error"], str)
         assert len(result["error"]) > 0
+
+
+class TestQueryDbToolRun:
+    """Regression: tools.query_db.run() passed row_limit positionally into db_client.query's `params`
+    slot, so every query through the tool failed with 'parameters are of unsupported type'."""
+
+    def test_run_executes_a_real_query_end_to_end(self, mem_db):
+        from tools import query_db as tool
+        with _patched_conn(mem_db):
+            result = tool.run("SELECT id FROM trips ORDER BY id")
+        assert "error" not in result and result["row_count"] == 3
+
+    def test_run_honours_row_limit(self, mem_db):
+        from tools import query_db as tool
+        with _patched_conn(mem_db):
+            result = tool.run("SELECT id FROM trips", 2)
+        assert result["row_count"] == 2 and result["truncated"] is True

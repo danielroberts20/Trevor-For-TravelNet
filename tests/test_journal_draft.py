@@ -17,7 +17,7 @@ KEY = "k"
 def client():
     app = FastAPI()
     app.include_router(journal_api.router, prefix="/journal")
-    settings = MagicMock(); settings.trevor_api_key = KEY
+    settings = MagicMock(); settings.trevor_api_key = KEY; settings.journal_model = ""
     with patch.object(journal_api, "settings", settings):
         yield TestClient(app)
 
@@ -35,7 +35,7 @@ def test_returns_the_model_draft_and_uses_low_temperature(client):
     provider = MagicMock(); provider.chat = AsyncMock(return_value={"content": "  I walked around Melbourne. [?]  "})
     with patch.object(journal_api, "get_provider", return_value=provider):
         r = post(client)
-    assert r.status_code == 200 and r.json() == {"draft": "I walked around Melbourne. [?]"}
+    assert r.status_code == 200 and r.json() == {"draft": "I walked around Melbourne. [?]", "gaps": [], "rules_used": 0}
     assert provider.chat.call_args.kwargs["temperature"] == 0.3
     assert "tools" not in provider.chat.call_args.kwargs            # no tool use: it drafts from the facts only
 
@@ -70,3 +70,44 @@ def test_oversized_facts_rejected(client):
 def test_drafted_source_is_flagged_in_reliability():
     assert "AI draft" in describe_reliability("retro", 30, "drafted")
     assert "AI draft" not in describe_reliability("retro", 30, "retro")
+
+
+def test_gaps_line_is_split_off_the_draft_and_parsed():
+    text, gaps = journal_api.split_gaps("went to the post shop, sent kate's package.\nSTILL TO FILL IN: who you were with; the evening")
+    assert text == "went to the post shop, sent kate's package." and gaps == ["who you were with", "the evening"]
+    assert journal_api.split_gaps("just a draft") == ("just a draft", [])
+    assert journal_api.split_gaps("a\nstill to fill in: x; y; z; w; v")[1] == ["x", "y", "z", "w"]        # capped, case-insensitive
+
+
+def test_endpoint_returns_gaps_and_counts_learned_rules(client):
+    provider = MagicMock(); provider.chat = AsyncMock(return_value={"content": "went to the shop.\nSTILL TO FILL IN: the evening"})
+    with patch.object(journal_api, "get_provider", return_value=provider):
+        r = post(client, {"date": "d", "facts": "f", "style_rules": ["Avoid numbers"]})
+    assert r.json() == {"draft": "went to the shop.", "gaps": ["the evening"], "rules_used": 1}
+
+
+def test_prompt_encodes_the_voice_numbers_policy_and_gap_handling():
+    p = journal_api.draft_system_prompt("voice")
+    assert "all lowercase" in p and "run-on sentences" in p and "rarely saying \"i\"" in p
+    assert "never convert to GBP" in p and "leave out steps, distance, sleep hours, weather and clock times" in p
+    assert "STILL TO FILL IN:" in p and "no" in p and "[?] placeholders" in p
+    assert "reuse his own words" in p and "reported speech" in p and "I was based at" in p
+    assert "order the day happened" in p and "how it felt last" in p
+    assert "background only" in p and "slept in" in p and "notes on places" in p
+    assert "Never end on a feeling" in p
+
+
+def test_styles_differ_and_unknown_style_falls_back_to_voice():
+    assert "shorthand notes" in journal_api.draft_system_prompt("notes")
+    assert "short clean prose" in journal_api.draft_system_prompt("prose")
+    assert journal_api.draft_system_prompt("nonsense") == journal_api.draft_system_prompt("voice")
+
+
+def test_learned_rules_are_appended_and_capped():
+    p = journal_api.draft_system_prompt("voice", [f"rule {i}" for i in range(20)])
+    assert "learned corrections" in p and "- rule 0" in p and "- rule 11" in p and "rule 12" not in p
+    assert "learned corrections" not in journal_api.draft_system_prompt("voice", [])
+
+
+def test_too_many_style_rules_are_rejected_by_validation(client):
+    assert post(client, {"date": "d", "facts": "f", "style_rules": ["x"] * 13}).status_code == 422

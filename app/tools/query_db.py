@@ -40,4 +40,5 @@ def run(sql: str, row_limit: int = 100) -> list[dict]:
     Execute the query_db tool.
     db_client.query() enforces SELECT-only; raises ValueError otherwise.
     """
-    return db_query(sql, row_limit)
+    # row_limit must be a keyword: db_client.query's second positional parameter is `params`.
+    return db_query(sql, row_limit=row_limit)

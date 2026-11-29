@@ -30,18 +30,30 @@ class OpenAIProvider(BaseLLMProvider):
         messages: list[dict],
         tools: list[dict] | None = None,
         temperature: float = 0.7,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict:
         kwargs = {
-            "model": settings.openai_model,
+            "model": model or settings.openai_model,
             "messages": messages,
             "temperature": temperature,
         }
+        if reasoning_effort:
+            kwargs["reasoning_effort"] = reasoning_effort
 
         if tools:
             kwargs["tools"] = tools
             kwargs["tool_choice"] = "auto"
 
-        response = await self._client().chat.completions.create(**kwargs)
+        create = self._client().chat.completions.create
+        try:
+            response = await create(**kwargs)
+        except openai_lib.BadRequestError as e:
+            # Some models (e.g. the newest reasoning ones) only accept their default temperature.
+            if "temperature" not in str(e) or "temperature" not in kwargs:
+                raise
+            kwargs.pop("temperature")
+            response = await create(**kwargs)
         choice = response.choices[0]
         message = choice.message
 
