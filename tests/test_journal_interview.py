@@ -185,3 +185,8 @@ def test_a_silent_model_after_tool_calls_is_asked_once_more_without_tools():
     text, checked = asyncio.run(J.run_interview_turn(provider, messages, lambda n, a: {"row_count": 1}))
     assert text == "What was the parcel?" and len(checked) == 1 and provider.chat.call_count == 3
     assert "tools" not in provider.chat.call_args_list[2].kwargs
+
+
+def test_finish_phrase_is_the_one_the_dashboard_auto_drafts_on():
+    assert "reply with exactly: That's enough to draft from. and nothing" in J.INTERVIEW_PROMPT
+    assert "Press" not in J.INTERVIEW_PROMPT.split("reply with exactly:")[1][:120]

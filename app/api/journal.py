@@ -92,8 +92,8 @@ menus of example answers, no listing options. If he says he can't remember or sk
 same thing twice. Adapt: if an answer covers a later question, drop it; if it opens something worth a follow-up, \
 ask that instead.
 6. Do not finish early. Keep working through your plan, asking at least 3 questions unless he skips two in a row. \
-When the plan is used up (at most 5 questions), reply with exactly: That's enough to draft from. Press \
-"Draft from this chat". and nothing else.
+When the plan is used up (at most 5 questions), reply with exactly: That's enough to draft from. and nothing \
+else (the app starts the draft automatically).
 7. If he states a lasting fact about a known place or merchant (for example "Aquastar is where I teach"), add \
 after your question a note tag: <NOTE place_id="139">short factual note in his words</NOTE>, using the id from the \
 known place list in the brief. Only for facts he actually stated; never guess.
@@ -211,22 +211,70 @@ async def interview(req: InterviewRequest, x_api_key: str = Header(default="")):
 # Draft
 # ---------------------------------------------------------------------------
 
-DRAFT_SYSTEM_PROMPT = """You help Dan write a private travel journal entry about a day he is trying to remember.
+# What every style shares.
+DRAFT_BASE = """You help Dan write a private travel journal entry about a day he is trying to remember.
 
-You are given facts recorded automatically for that day (places with local times, spending, steps, weather) \
-and, if available, a conversation in which Dan answered questions about it.
+You are given facts recorded automatically for that day and, if available, a conversation in which Dan \
+answered questions about it. Draft the entry in his voice, as if he had written it himself.
 
-Write a short first-person draft (3 to 8 sentences) in Dan's plain, casual voice.
-Rules:
+Rules for every style:
 - Use ONLY what is in the facts or in Dan's own answers. Never invent events, people, feelings or reasons.
-- Facts alone are thin: state what the data shows (where he was, when, steps, spend, weather) in a sentence or \
-two, then leave short [?] placeholders for what only he can fill in, for example "I spent the afternoon [?]." \
-or "I was with [?]."
-- Never write about what you lack or cannot know: no sentences like "I don't have details" or "all I have is the \
-date". A [?] placeholder is the only way to mark a gap.
-- Feelings and opinions may come only from Dan's own words in the conversation.
-- Quote money in the local currency first with the GBP equivalent in brackets, as in the facts.
-- No headings, bullet points, bold, or sign-off. Output only the draft text."""
+- Earlier journal entries and notes on places ("note: ...") in the facts are background only: use a place's \
+name, but never state what he did there today (for example "taught") unless Dan said so in the conversation.
+- Never end on a feeling or reflection unless Dan gave one in the conversation. If he did not say how it felt, \
+do not write how it felt.
+- Do not turn data into claims about what he did or felt: long sleep does not mean he "slept in", a long stay \
+is not "relaxing", a big purchase is not "expensive for him" unless he said so.
+- Stay faithful to his answers: reuse his own words and phrases from the conversation almost as he said them, \
+joined with the lightest glue. Do not turn them into reported speech ("the highlight of X was...").
+- Numbers: leave out steps, distance, sleep hours, weather and clock times unless Dan said them or the facts \
+flag them as unusual. Money: write it the way he would say it in the local currency ("$55", "about $6"), drop \
+the cents unless tiny, and never convert to GBP.
+- Never write about what you lack or cannot know: no "I don't have details", "all I have is the date" and no \
+[?] placeholders. If a few important things only he can fill in are missing (who he was with, what he did in \
+the evening), add ONE final line, exactly in this form and nothing after it: \
+STILL TO FILL IN: first thing; second thing  (at most 3 short items). Leave the line out if nothing matters.
+- Tell it in the order the day happened (morning to night) and put how it felt last, not in the order the \
+questions were asked.
+- Length: as long as his answers justify, usually 2 to 6 sentences; a thin day gets 1 to 3. Never pad.
+- Avoid stock phrasing: "I was based at", "a quick trip to", "I spent A$X at Y to do Z", "the highlight of", \
+"I ended up", "a couple of hours", "later in the day".
+- Feelings and opinions only from Dan's own words. No headings, bullet points, bold, or sign-off.
+- Output only the draft (plus the one optional STILL TO FILL IN line)."""
+
+STYLES = {
+    "voice": """Style: Dan's own voice. He writes in all lowercase, including sentence openings and names, in long \
+run-on sentences joined with commas, "and" and "then", often dropping the subject ("went to the post shop, got \
+...") and rarely saying "i". He lists concrete specifics (brands, amounts, what was eaten, who was there), is \
+blunt and a bit deadpan, never explains or summarises his feelings, and swears mildly only where his own words did. \
+Write like that.""",
+    "notes": """Style: shorthand notes. Terse lowercase fragments separated by full stops, no filler and no full \
+sentences, only the key facts and what he said.""",
+    "prose": """Style: short clean prose. Plain, tidy first-person sentences with normal capitalisation, natural and \
+unforced, with no flourish.""",
+}
+DEFAULT_STYLE = "voice"
+MAX_RULES = 12
+GAPS_RE = re.compile(r"^\s*STILL TO FILL IN:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
+
+
+def draft_system_prompt(style: str = DEFAULT_STYLE, rules: Optional[list[str]] = None) -> str:
+    parts = [DRAFT_BASE, STYLES.get(style, STYLES[DEFAULT_STYLE])]
+    if rules:
+        parts.append("Dan's learned corrections (from drafts he edited before saving; follow them):\n"
+                     + "\n".join(f"- {r}" for r in rules[:MAX_RULES]))
+    return "\n\n".join(parts)
+
+
+def split_gaps(text: str) -> tuple[str, list[str]]:
+    """Separate the trailing 'STILL TO FILL IN: a; b' line from the draft."""
+    m = None
+    for m in GAPS_RE.finditer(text):
+        pass
+    if not m:
+        return text.strip(), []
+    gaps = [g.strip(" .") for g in re.split(r"[;·]", m.group(1)) if g.strip(" .")][:4]
+    return (text[:m.start()] + text[m.end():]).strip(), gaps
 
 
 class DraftRequest(BaseModel):
@@ -234,6 +282,8 @@ class DraftRequest(BaseModel):
     facts: str = Field(max_length=MAX_FACTS_CHARS)       # the day brief (or a plain-text summary)
     conversation: Optional[list[Turn]] = None
     existing_text: Optional[str] = Field(default=None, max_length=20000)   # what Dan has typed so far
+    style: str = Field(default=DEFAULT_STYLE, max_length=20)
+    style_rules: list[str] = Field(default_factory=list, max_length=MAX_RULES)   # learned from his edits
 
 
 def build_messages(req: DraftRequest) -> list[dict]:
@@ -244,7 +294,7 @@ def build_messages(req: DraftRequest) -> list[dict]:
         parts.append(f"Conversation:\n{transcript}")
     if req.existing_text and req.existing_text.strip():
         parts.append(f"Dan has already written this (keep his wording, extend or tidy it):\n{req.existing_text.strip()}")
-    return [{"role": "system", "content": DRAFT_SYSTEM_PROMPT},
+    return [{"role": "system", "content": draft_system_prompt(req.style, req.style_rules)},
             {"role": "user", "content": "\n\n".join(parts)}]
 
 
@@ -255,7 +305,7 @@ async def draft(req: DraftRequest, x_api_key: str = Header(default="")):
         result = await get_provider().chat(build_messages(req), temperature=0.3, model=_model(), reasoning_effort=_effort())
     except ComputeWarmingUp as e:
         raise HTTPException(status_code=503, detail={"error": "compute_warming_up", "message": str(e)})
-    text = (result.get("content") or "").strip()
+    text, gaps = split_gaps((result.get("content") or "").strip())
     if not text:
         raise HTTPException(status_code=502, detail="The model returned an empty draft")
-    return {"draft": text}
+    return {"draft": text, "gaps": gaps, "rules_used": len(req.style_rules)}
