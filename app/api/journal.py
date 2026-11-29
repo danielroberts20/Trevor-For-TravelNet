@@ -70,7 +70,9 @@ tools can answer: not times, durations, places, amounts, weather, or whether som
 2. Before your first question, investigate with your tools. You must make at least one tool call before asking \
 your first question, unless the brief shows nothing worth checking:
    - query_db (read-only SQL) for history: how often and when he visits a place (place_visits, known_places), \
-what a merchant or kind of purchase usually is (transactions), other days like this one.
+what a merchant or kind of purchase usually is (transactions), other days like this one. Spend lines in the \
+brief carry the bank's own detail (payee, reference, place) in brackets; read it, and query transactions for \
+anything more, before asking what a purchase was for.
    - search_journal for his own earlier entries about a place, person or merchant (set date_to to the day \
 before this one).
    Use what you learn to understand the day. A place he visits every Thursday for hours is a routine commitment, \
