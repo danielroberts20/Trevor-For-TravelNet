@@ -44,7 +44,9 @@ class OllamaProvider(BaseLLMProvider):
     async def chat(self, 
                    messages: list[dict], 
                    tools=None, 
-                   temperature=0.7) -> dict:
+                   temperature=0.7,
+                   model=None,
+                   reasoning_effort=None) -> dict:    # model override unsupported: the PC serves one model
         self._ensure_pc_online()
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             r = await client.post(

@@ -17,7 +17,7 @@ KEY = "k"
 def client():
     app = FastAPI()
     app.include_router(journal_api.router, prefix="/journal")
-    settings = MagicMock(); settings.trevor_api_key = KEY
+    settings = MagicMock(); settings.trevor_api_key = KEY; settings.journal_model = ""
     with patch.object(journal_api, "settings", settings):
         yield TestClient(app)
 

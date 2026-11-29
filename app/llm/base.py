@@ -14,6 +14,8 @@ class BaseLLMProvider(ABC):
         messages: list[dict],
         tools: list[dict] | None = None,
         temperature: float = 0.7,
+        model: str | None = None,
+        reasoning_effort: str | None = None,
     ) -> dict:
         """
         Send a chat request.
@@ -22,6 +24,8 @@ class BaseLLMProvider(ABC):
             messages: Conversation history in OpenAI message format.
             tools: Optional list of tool definitions (function-calling).
             temperature: Sampling temperature.
+            model: Optional model override for this call (providers that cannot switch ignore it).
+            reasoning_effort: Optional reasoning setting passed to models that support it.
 
         Returns:
             Dict with at minimum:
