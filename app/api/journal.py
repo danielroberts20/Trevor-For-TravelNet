@@ -20,6 +20,7 @@ import re
 from typing import Optional
 
 from fastapi import APIRouter, Header, HTTPException  # type: ignore
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field  # type: ignore
 
 from config import settings
@@ -139,7 +140,7 @@ async def run_interview_turn(provider, messages: list[dict], dispatch) -> tuple[
         if result.get("finish_reason") == "tool_calls":
             messages.append(result["assistant_message"])
             for call in result["tool_calls"]:
-                out = dispatch(call["name"], call["arguments"])
+                out = await run_in_threadpool(dispatch, call["name"], call["arguments"])   # blocking tools stay off the event loop
                 if inspect.isawaitable(out):
                     out = await out
                 checked.append(summarise_call(call["name"], call["arguments"], out))
