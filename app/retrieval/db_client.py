@@ -27,10 +27,42 @@ MAX_ROWS = 500            # server-side ceiling on row_limit, whatever the model
 _PROGRESS_EVERY = 10_000  # SQLite virtual-machine steps between deadline checks
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# What the model may read (TR-007). Enforced by SQLite itself through an authorizer, so it holds for joins,
+# subqueries, CTEs and aliases, not just for the text of the query.
+#   * Photos: only through the view photos_visible (TravelNet builds it without hidden/deleted photos and without
+#     file paths, filenames, raw EXIF or notes). The base tables can only be read from inside that view.
+#   * Operational tables (logs, upload bookkeeping, vectors) have no travel meaning and are refused outright.
+# ---------------------------------------------------------------------------------------------------------------
+PHOTOS_VIEW = "photos_visible"
+PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files"})
+DENIED_TABLES = frozenset({
+    "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
+    "watchdog_heartbeat", "health_gap_events", "journal_draft_edits", "ml_day_embeddings",
+})
+
+
+def _authorizer(action, arg1, arg2, dbname, source):
+    if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE):
+        return sqlite3.SQLITE_OK
+    if action == sqlite3.SQLITE_READ:
+        table = (arg1 or "").lower()
+        if table in DENIED_TABLES:
+            return sqlite3.SQLITE_DENY
+        # SQLite also reports a column-less read when it merely scans a table (count(*), SELECT 1, and the scan behind a
+        # view). No column value is read, so the only thing it can reveal is a row count; every real column
+        # (including rowid) is reported separately and checked below.
+        if table in PHOTO_BASE_TABLES and arg2 and (source or "").lower() != PHOTOS_VIEW:
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+    return sqlite3.SQLITE_DENY       # nothing but reads: no writes, PRAGMA, ATTACH, ...
+
+
 def _get_conn() -> sqlite3.Connection:
     # Open read-only using SQLite URI — no WAL sidecar files needed
     conn = sqlite3.connect(f"file:{settings.db_path}?mode=ro&immutable=1", uri=True)
     conn.row_factory = sqlite3.Row
+    conn.set_authorizer(_authorizer)
     return conn
 
 def _is_select(sql: str) -> bool:
@@ -70,6 +102,9 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
             logger.warning("Query stopped after the %ss deadline: %s", QUERY_TIMEOUT_S, sql[:200])
             error = (f"The query was stopped after {QUERY_TIMEOUT_S} seconds. "
                      "Make it cheaper: filter by date, select fewer columns, avoid joining large tables, add LIMIT.")
+        elif "prohibited" in str(e).lower() or "not authorized" in str(e).lower():
+            error = (f"That table is not available. Photos can only be queried through the view {PHOTOS_VIEW}; "
+                     "log and bookkeeping tables are off limits.")
         else:
             error = str(e)
         return {
@@ -85,7 +120,7 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
 def get_schema() -> str:
     try:
         result = query(
-            "SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name;"
+            "SELECT name, sql FROM sqlite_master WHERE type IN ('table', 'view') ORDER BY name;"
         )
         columns = result["columns"]  # ["name", "sql"]
         name_idx = columns.index("name")
@@ -95,6 +130,7 @@ def get_schema() -> str:
             f"-- {row[name_idx]}\n{row[sql_idx]}"
             for row in result["rows"]
             if row[sql_idx] and not row[name_idx].startswith("sqlite_")
+            and row[name_idx].lower() not in DENIED_TABLES | PHOTO_BASE_TABLES   # the model must not be shown what it cannot read
         )
         logger.info(f"Schema loaded: {len(result['rows'])} tables")
         return schema
