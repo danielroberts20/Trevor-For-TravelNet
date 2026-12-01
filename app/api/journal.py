@@ -168,7 +168,7 @@ def _dispatch(name: str, args: dict):
 
 # Only the tables worth querying for a day's context: keeps the prompt small and the model on topic.
 INTERVIEW_TABLES = ("place_visits", "known_places", "places", "transactions", "daily_summary", "journal_entries",
-                    "photo_metadata", "flights", "state_of_mind", "sub_places")
+                    "photos_visible", "flights", "state_of_mind", "sub_places")
 
 
 def schema_subset(schema: str, names=INTERVIEW_TABLES) -> str:
