@@ -28,7 +28,8 @@ logger = logging.getLogger(__name__)
 def _check_db() -> dict:
     """Verify travel.db is reachable and returns a row count as a sanity check."""
     try:
-        conn = sqlite3.connect(f"file:{settings.db_path}?mode=ro&immutable=1", uri=True)
+        from retrieval.db_client import open_readonly
+        conn = open_readonly()
         cursor = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table';")
         table_count = cursor.fetchone()[0]
         conn.close()
