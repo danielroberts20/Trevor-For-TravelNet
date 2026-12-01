@@ -28,6 +28,9 @@ class Settings(BaseSettings):
 
     # Storage paths (inside container)
     db_path: str = Field(alias="DB_PATH")
+    # True only for a frozen snapshot that nothing writes to (the post-trip, TravelNet-free deployment). For the live
+    # database it must stay False: `immutable` makes SQLite ignore the -wal file, so recent writes are invisible.
+    db_immutable: bool = Field(default=False, alias="DB_IMMUTABLE")
     chroma_path: str = Field(alias="CHROMA_PATH")
 
     # Model for the journal interview and drafts only (empty = use the provider's default model).

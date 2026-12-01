@@ -58,9 +58,27 @@ def _authorizer(action, arg1, arg2, dbname, source):
     return sqlite3.SQLITE_DENY       # nothing but reads: no writes, PRAGMA, ATTACH, ...
 
 
+def open_readonly() -> sqlite3.Connection:
+    """Read-only connection that sees everything TravelNet has committed, including the not-yet-checkpointed -wal.
+
+    `immutable=1` would tell SQLite the file never changes, so it would skip the -wal and serve stale data (TR-003);
+    it is used only when DB_IMMUTABLE is set (a frozen snapshot) or as a last resort when the live database cannot be
+    opened normally (for example a read-only mount with no -shm file yet).
+    """
+    base = f"file:{settings.db_path}?mode=ro"
+    if not settings.db_immutable:
+        conn = sqlite3.connect(base, uri=True)
+        try:
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()      # fail now, not on the first real query
+            return conn
+        except sqlite3.OperationalError as e:
+            conn.close()
+            logger.warning("Could not open the database normally (%s); falling back to a possibly stale immutable read", e)
+    return sqlite3.connect(f"{base}&immutable=1", uri=True)
+
+
 def _get_conn() -> sqlite3.Connection:
-    # Open read-only using SQLite URI — no WAL sidecar files needed
-    conn = sqlite3.connect(f"file:{settings.db_path}?mode=ro&immutable=1", uri=True)
+    conn = open_readonly()
     conn.row_factory = sqlite3.Row
     conn.set_authorizer(_authorizer)
     return conn
