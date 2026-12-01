@@ -16,10 +16,15 @@ as a query API. This also means Trevor can run independently of TravelNet.
 import sqlite3
 import sqlparse
 import logging
+import time
 from config import settings
 
 
 logger = logging.getLogger(__name__)
+
+QUERY_TIMEOUT_S = 10      # a model-written query that runs longer is stopped (TR-001)
+MAX_ROWS = 500            # server-side ceiling on row_limit, whatever the model asks for
+_PROGRESS_EVERY = 10_000  # SQLite virtual-machine steps between deadline checks
 
 
 def _get_conn() -> sqlite3.Connection:
@@ -36,10 +41,18 @@ def _is_select(sql: str) -> bool:
     return parsed[0].get_type() == "SELECT"
 
 
-def query(sql: str, params: tuple = (), row_limit: int = 100) -> dict:
+def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float | None = None) -> dict:
     if not _is_select(sql):
         raise ValueError(f"Only SELECT queries are permitted. Got: {sql[:80]!r}")
+    try:
+        row_limit = int(row_limit)
+    except (TypeError, ValueError):
+        row_limit = 100
+    row_limit = max(1, min(row_limit, MAX_ROWS))
+    deadline = time.monotonic() + (QUERY_TIMEOUT_S if timeout_s is None else timeout_s)
     conn = _get_conn()
+    # Abort the statement once the deadline passes: SQLite raises "interrupted" from inside the query.
+    conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, _PROGRESS_EVERY)
     try:
         cursor = conn.execute(sql, params)
         columns = [desc[0] for desc in cursor.description]
@@ -53,12 +66,18 @@ def query(sql: str, params: tuple = (), row_limit: int = 100) -> dict:
             "truncated": truncated,
         }
     except Exception as e:
+        if time.monotonic() > deadline and "interrupt" in str(e).lower():
+            logger.warning("Query stopped after the %ss deadline: %s", QUERY_TIMEOUT_S, sql[:200])
+            error = (f"The query was stopped after {QUERY_TIMEOUT_S} seconds. "
+                     "Make it cheaper: filter by date, select fewer columns, avoid joining large tables, add LIMIT.")
+        else:
+            error = str(e)
         return {
             "columns": [],
             "rows": [],
             "row_count": 0,
             "truncated": False,
-            "error": str(e),
+            "error": error,
         }
     finally:
         conn.close()

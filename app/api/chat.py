@@ -20,6 +20,7 @@ import logging
 from llm.ollama import ComputeWarmingUp
 from llm.provider import get_provider
 from fastapi import APIRouter, HTTPException, Header, Request #type: ignore
+from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel #type: ignore
 from datetime import date
 import json
@@ -113,7 +114,8 @@ async def _run_turn(messages: list[dict], provider, temperature: float) -> str:
         if finish_reason == "tool_calls":
             messages.append(result["assistant_message"])
             for tool_call in result["tool_calls"]:
-                tool_result = _dispatch_tool(tool_call)
+                # Tools do blocking work (SQLite, embeddings): keep it off the event loop so one slow call cannot freeze every request.
+                tool_result = await run_in_threadpool(_dispatch_tool, tool_call)
                 if inspect.isawaitable(tool_result):    # search_journal / search_docs are async
                     tool_result = await tool_result
                 messages.append({
