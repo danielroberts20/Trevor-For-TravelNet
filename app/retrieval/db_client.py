@@ -32,10 +32,12 @@ _PROGRESS_EVERY = 10_000  # SQLite virtual-machine steps between deadline checks
 # subqueries, CTEs and aliases, not just for the text of the query.
 #   * Photos: only through the view photos_visible (TravelNet builds it without hidden/deleted photos and without
 #     file paths, filenames, raw EXIF or notes). The base tables can only be read from inside that view.
+#     photo_comments holds the owner's private comments; the view exposes a comment only when the owner switched
+#     "Trevor can read this" on for that photo, so the raw table must be reachable ONLY through the view.
 #   * Operational tables (logs, upload bookkeeping, vectors) have no travel meaning and are refused outright.
 # ---------------------------------------------------------------------------------------------------------------
 PHOTOS_VIEW = "photos_visible"
-PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files"})
+PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files", "photo_comments"})
 DENIED_TABLES = frozenset({
     "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
     "watchdog_heartbeat", "health_gap_events", "journal_draft_edits", "ml_day_embeddings",
