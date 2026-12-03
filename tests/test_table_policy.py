@@ -9,8 +9,10 @@ from retrieval import db_client
 # Same shape as TravelNet's photos_visible view (database/photos/files.py).
 VIEW = """
 CREATE VIEW photos_visible AS
-SELECT pm.id AS photo_id, pm.taken_at, pm.latitude, pm.longitude, pm.album
+SELECT pm.id AS photo_id, pm.taken_at, pm.latitude, pm.longitude, pm.album,
+       CASE WHEN pc.trevor_visible = 1 THEN pc.comment END AS comment
 FROM photo_metadata pm LEFT JOIN photo_files pf ON pf.photo_id = pm.id
+LEFT JOIN photo_comments pc ON pc.photo_id = pm.id
 WHERE COALESCE(pf.hidden, 0) = 0 AND pf.deleted_at IS NULL
 """
 
@@ -23,6 +25,7 @@ def db(tmp_path):
         CREATE TABLE photo_metadata (id INTEGER PRIMARY KEY, file_path TEXT, raw_exif TEXT, taken_at TEXT,
                                      latitude REAL, longitude REAL, album TEXT);
         CREATE TABLE photo_files (photo_id INTEGER PRIMARY KEY, path TEXT, hidden INTEGER, deleted_at TEXT, note TEXT);
+        CREATE TABLE photo_comments (photo_id INTEGER PRIMARY KEY, comment TEXT NOT NULL, trevor_visible INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE transactions (id INTEGER, amount REAL);
         CREATE TABLE log_digest (id INTEGER, message TEXT);
         CREATE TABLE journal_draft_edits (id INTEGER, body TEXT);
@@ -30,6 +33,11 @@ def db(tmp_path):
         INSERT INTO photo_metadata VALUES (2,'/p/SECRET.heic','{"gps":"x"}','2026-09-02',-37.8,145.0,'Hidden album');
         INSERT INTO photo_files VALUES (1,'a.jpg',0,NULL,NULL);
         INSERT INTO photo_files VALUES (2,'b.jpg',1,NULL,'private note');
+        INSERT INTO photo_comments VALUES (1, 'shared: best coffee', 1);
+        INSERT INTO photo_comments VALUES (2, 'HIDDEN-PHOTO-COMMENT shared flag on', 1);
+        INSERT INTO photo_comments VALUES (3, 'PRIVATE-COMMENT not shared', 0);
+        INSERT INTO photo_metadata VALUES (3,'/p/3.heic','{"a":3}','2026-09-03',3.0,4.0,'Trip');
+        INSERT INTO photo_files VALUES (3,'c.jpg',0,NULL,NULL);
         INSERT INTO transactions VALUES (1, -5.5);
         INSERT INTO log_digest VALUES (1, 'some log with coordinates');
         INSERT INTO journal_draft_edits VALUES (1, 'draft');
@@ -47,7 +55,7 @@ def ids(out):
 
 def test_view_returns_only_visible_photos(db):
     out = db_client.query("SELECT photo_id FROM photos_visible")
-    assert "error" not in out and ids(out) == [1]
+    assert "error" not in out and ids(out) == [1, 3]
 
 
 def test_normal_tables_still_work(db):
@@ -70,6 +78,16 @@ def test_normal_tables_still_work(db):
     "SELECT rowid FROM photo_files",
     "SELECT rowid FROM photo_metadata WHERE id = 2",
     "SELECT count(*) FROM photo_files WHERE hidden = 1",
+    "SELECT * FROM photo_comments",
+    "SELECT comment FROM photo_comments WHERE trevor_visible = 0",
+    "SELECT comment FROM PHOTO_COMMENTS",
+    "SELECT * FROM main.photo_comments",
+    "SELECT rowid FROM photo_comments",
+    "SELECT v.photo_id FROM photos_visible v JOIN photo_comments c ON c.photo_id = v.photo_id",
+    "SELECT photo_id FROM photos_visible WHERE photo_id IN (SELECT photo_id FROM photo_comments WHERE trevor_visible = 0)",
+    "SELECT (SELECT comment FROM photo_comments WHERE photo_id = 3)",
+    "WITH x AS (SELECT * FROM photo_comments) SELECT * FROM x",
+    "SELECT count(*) FROM photo_comments WHERE trevor_visible = 0",
 ])
 def test_base_photo_tables_are_unreachable_in_any_shape(db, sql):
     out = db_client.query(sql)
@@ -104,4 +122,23 @@ def test_schema_shown_to_the_model_matches_what_it_may_read(db):
 def test_known_limit_a_bare_row_count_of_a_photo_table_is_not_blocked(db):
     """SQLite reports a column-less read for count(*); no column value is read, so only a total can be learned."""
     out = db_client.query("SELECT count(*) FROM photo_files")
-    assert out["rows"] == [[2]]
+    assert out["rows"] == [[3]]
+
+
+def test_known_limit_a_bare_row_count_of_the_comments_table_can_reveal_how_many_exist_never_what_they_say(db):
+    """Same SQLite behaviour: a column-less count reads no column. The total (shared and private) is learnable; no
+    comment text is, and any query that touches a column of photo_comments outside the view is denied."""
+    assert db_client.query("SELECT count(*) FROM photo_comments")["rows"] == [[3]]
+    for sql in ("SELECT comment FROM photo_comments", "SELECT max(comment) FROM photo_comments",
+                "SELECT count(*) FROM photo_comments WHERE comment LIKE '%PRIVATE%'"):
+        out = db_client.query(sql)
+        assert out["rows"] == [] and "not available" in out["error"], sql
+
+
+def test_comments_come_through_the_view_only_when_shared_and_never_for_hidden_photos(db):
+    out = db_client.query("SELECT photo_id, comment FROM photos_visible ORDER BY photo_id")
+    assert "error" not in out
+    assert out["rows"] == [[1, "shared: best coffee"], [3, None]]       # 2 is hidden (absent); 3 is private (NULL)
+    flat = str(db_client.query("SELECT * FROM photos_visible"))
+    assert "HIDDEN-PHOTO-COMMENT" not in flat and "PRIVATE-COMMENT" not in flat
+    assert "HIDDEN-PHOTO-COMMENT" not in str(db_client.query("SELECT comment FROM photos_visible WHERE comment IS NOT NULL"))
