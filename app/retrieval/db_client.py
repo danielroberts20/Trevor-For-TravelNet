@@ -45,6 +45,7 @@ READABLE_ML_TABLES = frozenset({"ml_runs", "ml_daily_features", "ml_feature_corr
 DENIED_TABLES = frozenset({
     "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
     "watchdog_heartbeat", "health_gap_events", "journal_draft_edits", "ml_day_embeddings",
+    "compute_power",   # the GPU PC's wakes, leases and power-guard heartbeats (incl. admin SSH login addresses)
 })
 
 
