@@ -35,9 +35,13 @@ _PROGRESS_EVERY = 10_000  # SQLite virtual-machine steps between deadline checks
 #     photo_comments holds the owner's private comments; the view exposes a comment only when the owner switched
 #     "Trevor can read this" on for that photo, so the raw table must be reachable ONLY through the view.
 #   * Operational tables (logs, upload bookkeeping, vectors) have no travel meaning and are refused outright.
+#   * The feature-correlation tables are readable on purpose (decision of 2026-12-04): they hold only figures
+#     derived from daily_summary, which the model can already read. tests/test_table_policy.py pins this, so moving
+#     one of them onto the deny-list has to be a deliberate change.
 # ---------------------------------------------------------------------------------------------------------------
 PHOTOS_VIEW = "photos_visible"
 PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files", "photo_comments"})
+READABLE_ML_TABLES = frozenset({"ml_runs", "ml_daily_features", "ml_feature_correlations"})
 DENIED_TABLES = frozenset({
     "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
     "watchdog_heartbeat", "health_gap_events", "journal_draft_edits", "ml_day_embeddings",

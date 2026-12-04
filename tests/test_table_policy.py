@@ -142,3 +142,43 @@ def test_comments_come_through_the_view_only_when_shared_and_never_for_hidden_ph
     flat = str(db_client.query("SELECT * FROM photos_visible"))
     assert "HIDDEN-PHOTO-COMMENT" not in flat and "PRIVATE-COMMENT" not in flat
     assert "HIDDEN-PHOTO-COMMENT" not in str(db_client.query("SELECT comment FROM photos_visible WHERE comment IS NOT NULL"))
+
+
+# Feature correlations (TravelNet ml_runs / ml_daily_features / ml_feature_correlations): readable by decision.
+ML_TABLES = ("ml_runs", "ml_daily_features", "ml_feature_correlations")
+
+
+def test_feature_correlation_tables_are_a_deliberate_readable_set():
+    assert set(ML_TABLES) == db_client.READABLE_ML_TABLES
+    assert db_client.READABLE_ML_TABLES.isdisjoint(db_client.DENIED_TABLES)
+    assert db_client.READABLE_ML_TABLES.isdisjoint(db_client.PHOTO_BASE_TABLES)
+
+
+@pytest.fixture
+def ml_db(db):
+    c = sqlite3.connect(db)
+    c.executescript("""
+        CREATE TABLE ml_runs (id INTEGER PRIMARY KEY, model TEXT, status TEXT);
+        CREATE TABLE ml_daily_features (run_id INTEGER, date TEXT, feature TEXT, value REAL, baseline REAL);
+        CREATE TABLE ml_feature_correlations (run_id INTEGER, view TEXT, lag INTEGER, feature_x TEXT,
+                                              feature_y TEXT, n INTEGER, spearman_rho REAL);
+        INSERT INTO ml_runs VALUES (1, 'feature_correlations', 'success');
+        INSERT INTO ml_daily_features VALUES (1, '2026-09-01', 'steps', 8000, 7500);
+        INSERT INTO ml_feature_correlations VALUES (1, 'day_to_day', 0, 'avg_hrv_ms', 'sleep_hours', 120, 0.33);
+    """)
+    c.commit()
+    c.close()
+    return db
+
+
+@pytest.mark.parametrize("table", ML_TABLES)
+def test_feature_correlation_tables_can_be_read_and_are_shown_to_the_model(ml_db, table):
+    out = db_client.query(f"SELECT COUNT(*) FROM {table}")
+    assert "error" not in out and out["rows"] == [[1]]
+    assert f"-- {table}\n" in db_client.get_schema()
+
+
+def test_correlations_join_to_their_run(ml_db):
+    out = db_client.query("""SELECT c.spearman_rho FROM ml_feature_correlations c
+                             JOIN ml_runs r ON r.id = c.run_id WHERE r.status = 'success'""")
+    assert out["rows"] == [[0.33]]
