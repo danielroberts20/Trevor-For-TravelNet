@@ -58,10 +58,26 @@ def _sources(results) -> list[dict]:
     return out
 
 
-async def run_docs_turn(provider, messages: list[dict]) -> tuple[str, list[dict]]:
+PRE_SEARCH_RESULTS = 5
+
+
+async def pre_search(messages: list[dict], question: str) -> list[dict]:
+    """Search with the user's exact question before the model's first turn, recorded as if the model had called
+    search_docs itself. The model picks its own search words and can miss sections that match the question as asked
+    (seen on 2026-12-05); it still searches further if it needs to. Returns the sources found."""
+    from tools import search_docs
+    results = await search_docs.run(question, n_results=PRE_SEARCH_RESULTS)
+    call = {"id": "pre_search", "type": "function",
+            "function": {"name": "search_docs", "arguments": json.dumps({"query": question, "n_results": PRE_SEARCH_RESULTS})}}
+    messages.append({"role": "assistant", "content": None, "tool_calls": [call]})
+    messages.append({"role": "tool", "tool_call_id": "pre_search", "content": json.dumps(results)})
+    return _sources(results)
+
+
+async def run_docs_turn(provider, messages: list[dict], sources: list[dict] | None = None) -> tuple[str, list[dict]]:
     """Tool loop restricted to search_docs. Returns (answer, sources seen)."""
     from tools import search_docs
-    sources: list[dict] = []
+    sources = list(sources or [])
     for i in range(MAX_TOOL_ITERATIONS):
         if i == MAX_TOOL_ITERATIONS - 1:
             messages.append({"role": "user", "content": "Please answer now with what you found."})
@@ -88,8 +104,9 @@ async def ask(request: AskRequest, x_api_key: str = Header(default="")):
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]
     messages += [{"role": m.role, "content": m.content} for m in request.history if m.role in ("user", "assistant")]
     messages.append({"role": "user", "content": request.question})
-    answer, sources = await run_docs_turn(get_provider(), messages)
+    found = await pre_search(messages, request.question)
+    answer, sources = await run_docs_turn(get_provider(), messages, found)
     return AskResponse(answer=answer or "I couldn't find an answer in the documentation.", sources=sources)
 
 
-__all__ = ["router", "run_docs_turn", "DOCS_TOOLS"]
+__all__ = ["router", "run_docs_turn", "pre_search", "DOCS_TOOLS"]

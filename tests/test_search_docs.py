@@ -3,6 +3,7 @@
 The help route is the privacy point: it must only ever offer search_docs, so it cannot reach the owner's data.
 """
 import asyncio
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -143,7 +144,7 @@ def test_help_turn_refuses_any_other_tool():
 def test_help_route_needs_the_key_validates_and_answers():
     from api import docs as help_api
     app = FastAPI(); app.include_router(help_api.router, prefix="/help")
-    with patch.object(help_api.settings, "trevor_api_key", "k"), \
+    with patch.object(help_api.settings, "trevor_api_key", "k"), patch("tools.search_docs.run", AsyncMock(return_value=[])), \
          patch("llm.provider.get_provider", return_value=_provider(_answer("It runs nightly."))):
         c = TestClient(app)
         assert c.post("/help/ask", json={"question": "x"}).status_code == 401
@@ -160,3 +161,21 @@ def test_help_prompt_has_no_data_access_and_the_route_is_mounted_at_help():
     from pathlib import Path
     main = (Path(__file__).resolve().parents[1] / "app" / "main.py").read_text()
     assert 'app.include_router(docs_router, prefix="/help"' in main
+
+
+def test_the_route_searches_with_the_exact_question_before_the_model_starts():
+    """2026-12-05: the model searched with its own words and missed sections that matched the question as asked."""
+    from api import docs as help_api
+    app = FastAPI(); app.include_router(help_api.router, prefix="/help")
+    found = [{"title": "HTTP endpoints > POST /ingest/docs", "url": "https://docs.example.test/trevor/reference/endpoints/#post-ingestdocs", "text": "x"}]
+    provider = _provider(_answer("TravelNet sends the public docs to Trevor every night."))
+    with patch.object(help_api.settings, "trevor_api_key", "k"), \
+         patch("tools.search_docs.run", AsyncMock(return_value=found)) as run, \
+         patch("llm.provider.get_provider", return_value=provider):
+        r = TestClient(app).post("/help/ask", json={"question": "What does the nightly docs index do?"}, headers={"x-api-key": "k"})
+    assert r.status_code == 200
+    assert run.call_args.args == ("What does the nightly docs index do?",)
+    assert r.json()["sources"] == [{"title": "HTTP endpoints > POST /ingest/docs", "url": found[0]["url"]}]
+    sent = provider.chat.call_args_list[0].args[0]
+    assert sent[-2]["role"] == "assistant" and sent[-2]["tool_calls"][0]["function"]["name"] == "search_docs"
+    assert sent[-1] == {"role": "tool", "tool_call_id": "pre_search", "content": json.dumps(found)}
