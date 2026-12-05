@@ -82,7 +82,7 @@ def test_tool_loop_investigates_then_asks_and_reports_what_it_checked(client):
         {"tool": "search_journal", "what": "Aquastar date_to=2026-10-28", "result": "2 earlier entries"}]
     kw = provider.chat.call_args_list[0].kwargs
     assert kw["model"] == "big-model" and kw["temperature"] == 0.4
-    assert [t["function"]["name"] for t in kw["tools"]] == ["query_db", "search_journal"]   # no chart/docs tools
+    assert [t["function"]["name"] for t in kw["tools"]] == ["query_db", "search_journal", "search_photos"]   # no chart/docs tools
 
 
 def test_schema_subset_keeps_only_relevant_tables_and_reaches_the_prompt():

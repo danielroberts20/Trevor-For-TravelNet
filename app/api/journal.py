@@ -28,6 +28,7 @@ from llm.ollama import ComputeWarmingUp
 from llm.provider import get_provider
 from tools.query_db import TOOL_DEFINITION as QUERY_DB_TOOL
 from tools.search_journal import TOOL_DEFINITION as SEARCH_JOURNAL_TOOL
+from tools.search_photos import TOOL_DEFINITION as SEARCH_PHOTOS_TOOL
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -35,7 +36,7 @@ router = APIRouter()
 MAX_FACTS_CHARS = 12000
 MAX_TURNS = 40
 MAX_TOOL_ITERATIONS = 6
-INTERVIEW_TOOLS = [QUERY_DB_TOOL, SEARCH_JOURNAL_TOOL]
+INTERVIEW_TOOLS = [QUERY_DB_TOOL, SEARCH_JOURNAL_TOOL, SEARCH_PHOTOS_TOOL]
 
 
 def _model() -> Optional[str]:
@@ -76,6 +77,8 @@ brief carry the bank's own detail (payee, reference, place) in brackets; read it
 anything more, before asking what a purchase was for.
    - search_journal for his own earlier entries about a place, person or merchant (set date_to to the day \
 before this one).
+   - search_photos for what his photos that day show (set date_from and date_to to the day): where he went, \
+what he did and ate. Do not ask about anything a photo description already answers.
    Use what you learn to understand the day. A place he visits every Thursday for hours is a routine commitment, \
 so do not ask what it was; ask something only he can tell. An unusual purchase at a merchant he has used before \
 may be explained by his earlier entries.
@@ -126,6 +129,11 @@ def summarise_call(name: str, args: dict, result) -> dict:
         rng = " ".join(f"{k}={args[k]}" for k in ("date_from", "date_to") if args.get(k))
         return {"tool": name, "what": f"{args.get('query', '')} {rng}".strip(),
                 "result": f"{len(hits)} earlier entr{'y' if len(hits) == 1 else 'ies'}"}
+    if name == "search_photos":
+        hits = [r for r in result if isinstance(r, dict) and r.get("photo_id")] if isinstance(result, list) else []
+        rng = " ".join(f"{k}={args[k]}" for k in ("date_from", "date_to") if args.get(k))
+        return {"tool": name, "what": f"{args.get('query', '')} {rng}".strip(),
+                "result": f"{len(hits)} photo{'s' if len(hits) != 1 else ''}"}
     return {"tool": name, "what": str(args)[:200], "result": ""}
 
 
@@ -163,6 +171,9 @@ def _dispatch(name: str, args: dict):
     if name == "search_journal":
         from tools import search_journal
         return search_journal.run(**args)
+    if name == "search_photos":
+        from tools import search_photos
+        return search_photos.run(**args)
     return {"error": f"Tool not available here: {name}"}
 
 
