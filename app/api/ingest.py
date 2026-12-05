@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict
 from config import settings
 from ingestion.journal.entries import upsert_entries
 from ingestion.journal.ingest import ingest_from_zip
+from ingestion.photos import upsert_photos
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -49,6 +50,28 @@ class EntryIn(BaseModel):
 class EntriesRequest(BaseModel):
     entries: list[EntryIn]
     reconcile: bool = False   # True: `entries` is the complete set; delete anything else
+
+
+class PhotoIn(BaseModel):
+    """The description of one VISIBLE photo, as written by TravelNet's photo-description batch."""
+    model_config = ConfigDict(extra="ignore")
+    photo_id: int
+    local_date: str
+    summary: str
+    taken_at: Optional[str] = None
+    town: Optional[str] = None
+    country: Optional[str] = None
+    place_type: Optional[str] = None
+    group: Optional[str] = None
+    occasion: Optional[str] = None
+    keywords: list[str] = []
+    model: Optional[str] = None
+    prompt_version: Optional[str] = None
+
+
+class PhotosRequest(BaseModel):
+    photos: list[PhotoIn]
+    reconcile: bool = False   # True: `photos` is the complete visible set; delete anything else
 
 
 class IngestRequest(BaseModel):
@@ -103,4 +126,18 @@ async def ingest_entries(request: EntriesRequest, x_api_key: str = Header(defaul
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     logger.info("Journal entries ingested: %s", result)
+    return {"status": "ok", **result}
+
+
+@router.post("/photos")
+async def ingest_photos(request: PhotosRequest, x_api_key: str = Header(default="")):
+    """Called by TravelNet after a photo-description batch, nightly with reconcile=true, and after a photo is
+    hidden or deleted (reconcile), so the index only ever holds visible photos."""
+    if x_api_key != settings.trevor_api_key:
+        raise HTTPException(status_code=401, detail="Unauthorised")
+    try:
+        result = await upsert_photos([p.model_dump() for p in request.photos], request.reconcile)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    logger.info("Photo descriptions ingested: %s", result)
     return {"status": "ok", **result}

@@ -30,6 +30,7 @@ from tools.search_journal import TOOL_DEFINITION as SEARCH_JOURNAL_TOOL
 from tools.query_db import TOOL_DEFINITION as QUERY_DB_TOOL
 from tools.create_figure import TOOL_DEFINITION as CREATE_FIGURE_TOOL
 from tools.search_docs import TOOL_DEFINITION as SEARCH_DOCS_TOOL
+from tools.search_photos import TOOL_DEFINITION as SEARCH_PHOTOS_TOOL
 from prompt import SYSTEM_PROMPT_BASE, SCHEMA_BLOCK_TEMPLATE
 from api.prompt_handling import parse_travel_yml
 
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-TOOLS = [SEARCH_JOURNAL_TOOL, QUERY_DB_TOOL, CREATE_FIGURE_TOOL, SEARCH_DOCS_TOOL]
+TOOLS = [SEARCH_JOURNAL_TOOL, QUERY_DB_TOOL, CREATE_FIGURE_TOOL, SEARCH_DOCS_TOOL, SEARCH_PHOTOS_TOOL]
 
 
 def _build_system_prompt(db_schema: str) -> str:
@@ -116,7 +117,7 @@ async def _run_turn(messages: list[dict], provider, temperature: float) -> str:
             for tool_call in result["tool_calls"]:
                 # Tools do blocking work (SQLite, embeddings): keep it off the event loop so one slow call cannot freeze every request.
                 tool_result = await run_in_threadpool(_dispatch_tool, tool_call)
-                if inspect.isawaitable(tool_result):    # search_journal / search_docs are async
+                if inspect.isawaitable(tool_result):    # search_journal / search_docs / search_photos are async
                     tool_result = await tool_result
                 messages.append({
                     "role": "tool",
@@ -148,6 +149,9 @@ def _dispatch_tool(tool_call: dict) -> dict:
     if name == "search_docs":
         from tools import search_docs
         return search_docs.run(**args)
+    if name == "search_photos":
+        from tools import search_photos
+        return search_photos.run(**args)
 
     return {"error": f"Unknown tool: {name}"}
 

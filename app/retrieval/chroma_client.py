@@ -24,6 +24,7 @@ from config import settings
 class Collection(Enum):
     JOURNAL = "journal_entries"
     DOCS = "doc_pages"
+    PHOTOS = "photo_descriptions"   # text descriptions of visible photos (ingestion/photos.py)
 
 
 def get_client() -> chromadb.PersistentClient:
