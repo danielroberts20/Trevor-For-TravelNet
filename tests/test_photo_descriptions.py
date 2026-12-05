@@ -18,10 +18,10 @@ from tools import search_photos as sp
 
 
 def _p(**kw):
-    base = dict(photo_id=57770, local_date="2026-08-14", taken_at="2026-08-14T21:05:00Z", town="Sausalito",
-                country="United States", summary="A view of the Golden Gate Bridge from a hillside overlooking the bay.",
+    base = dict(photo_id=101, local_date="2026-08-14", taken_at="2026-08-14T21:05:00Z", town="Northside",
+                country="Testland", summary="A view of a red suspension bridge from a hillside overlooking a bay.",
                 place_type="hillside viewpoint", group="solo", occasion=None,
-                keywords=["golden gate bridge", "bay", "viewpoint"], model="gemma3:12b-it-qat", prompt_version="v8b")
+                keywords=["suspension bridge", "bay", "viewpoint"], model="gemma3:12b-it-qat", prompt_version="v8b")
     base.update(kw)
     return base
 
@@ -49,7 +49,7 @@ def db(tmp_path):
                                          status TEXT, is_current INTEGER);
         INSERT INTO photo_metadata VALUES (1, '2026-08-14'), (2, '2026-08-15'), (3, '2026-08-16');
         INSERT INTO photo_files VALUES (1, 0, NULL), (2, 1, NULL), (3, 0, NULL);
-        INSERT INTO photo_descriptions VALUES (1, 1, 'A lake with a water park.', 'draft one', 'ok', 1);
+        INSERT INTO photo_descriptions VALUES (1, 1, 'A beach with a pier.', 'draft one', 'ok', 1);
         INSERT INTO photo_descriptions VALUES (2, 2, 'HIDDEN-PHOTO-DESCRIPTION', 'draft two', 'ok', 1);
         INSERT INTO photo_descriptions VALUES (3, 3, 'FLAGGED-DESCRIPTION', 'draft three', 'flagged', 1);
     """)
@@ -78,7 +78,7 @@ def test_the_descriptions_table_is_unreachable_outside_the_view(db, sql):
 
 def test_the_view_shows_descriptions_of_visible_ok_photos_only(db):
     out = db_client.query("SELECT photo_id, description FROM photos_visible ORDER BY photo_id")
-    assert out["rows"] == [[1, "A lake with a water park."], [3, None]]   # 2 hidden: no row; 3 flagged: no text
+    assert out["rows"] == [[1, "A beach with a pier."], [3, None]]   # 2 hidden: no row; 3 flagged: no text
 
 
 def test_visible_ids_uses_the_view(db):
@@ -91,15 +91,15 @@ def test_visible_ids_uses_the_view(db):
 def test_embedding_text_has_the_day_place_and_fields():
     t = embedding_text(_p(occasion="party", group="small group"))
     head, body = t.split("\n\n", 1)
-    assert head == "Friday 2026-08-14 · Sausalito, United States"
-    assert body.startswith("A view of the Golden Gate Bridge")
-    assert "Place: hillside viewpoint" in body and "Occasion: party" in body and "Keywords: golden gate bridge" in body
+    assert head == "Friday 2026-08-14 · Northside, Testland"
+    assert body.startswith("A view of a red suspension bridge")
+    assert "Place: hillside viewpoint" in body and "Occasion: party" in body and "Keywords: suspension bridge" in body
 
 
 def test_metadata_is_chroma_safe():
     m = build_metadata(_p(), "h")
-    assert m["photo_id"] == 57770 and m["date_ord"] == date(2026, 8, 14).toordinal()
-    assert m["keywords"] == "golden gate bridge, bay, viewpoint" and "occasion" not in m
+    assert m["photo_id"] == 101 and m["date_ord"] == date(2026, 8, 14).toordinal()
+    assert m["keywords"] == "suspension bridge, bay, viewpoint" and "occasion" not in m
     assert all(isinstance(v, (str, int, float, bool)) for v in m.values())
 
 
@@ -159,14 +159,14 @@ def test_ingest_photos_route_needs_the_key_and_passes_the_set():
         assert c.post("/ingest/photos", json={"photos": []}).status_code == 401
         r = c.post("/ingest/photos", json={"photos": [_p()], "reconcile": True}, headers={"x-api-key": "k"})
     assert r.status_code == 200 and r.json()["embedded"] == 1
-    assert seen["reconcile"] is True and seen["photos"][0]["photo_id"] == 57770
+    assert seen["reconcile"] is True and seen["photos"][0]["photo_id"] == 101
 
 
 # ---- search_photos ---------------------------------------------------------------------------------------------
 
 def _hit(pid, **kw):
-    meta = {"photo_id": pid, "date": "2026-08-14", "town": "Sausalito", "country": "United States",
-            "place_type": "hillside viewpoint", "group": "solo", "keywords": "golden gate bridge, bay"}
+    meta = {"photo_id": pid, "date": "2026-08-14", "town": "Northside", "country": "Testland",
+            "place_type": "hillside viewpoint", "group": "solo", "keywords": "suspension bridge, bay"}
     meta.update(kw)
     return {"id": doc_id(pid), "text": f"Description {pid}", "metadata": meta, "distance": 0.1}
 
