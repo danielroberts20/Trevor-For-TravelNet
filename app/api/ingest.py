@@ -14,6 +14,7 @@ from config import settings
 from ingestion.journal.entries import upsert_entries
 from ingestion.journal.ingest import ingest_from_zip
 from ingestion.photos import upsert_photos
+from ingestion.docs import upsert_docs
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -72,6 +73,23 @@ class PhotoIn(BaseModel):
 class PhotosRequest(BaseModel):
     photos: list[PhotoIn]
     reconcile: bool = False   # True: `photos` is the complete visible set; delete anything else
+
+
+class DocSectionIn(BaseModel):
+    """One section of the PUBLIC docs, as split by TravelNet's nightly docs flow."""
+    model_config = ConfigDict(extra="ignore")
+    id: str
+    title: str
+    url: str
+    text: str
+    page: Optional[str] = None
+    service: Optional[str] = None
+    last_verified: Optional[str] = None
+
+
+class DocsRequest(BaseModel):
+    sections: list[DocSectionIn]
+    reconcile: bool = False   # True: `sections` is the complete public set; delete anything else
 
 
 class IngestRequest(BaseModel):
@@ -140,4 +158,17 @@ async def ingest_photos(request: PhotosRequest, x_api_key: str = Header(default=
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     logger.info("Photo descriptions ingested: %s", result)
+    return {"status": "ok", **result}
+
+
+@router.post("/docs")
+async def ingest_docs(request: DocsRequest, x_api_key: str = Header(default="")):
+    """Called nightly by TravelNet with the complete public docs set (reconcile=true)."""
+    if x_api_key != settings.trevor_api_key:
+        raise HTTPException(status_code=401, detail="Unauthorised")
+    try:
+        result = await upsert_docs([s.model_dump() for s in request.sections], request.reconcile)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    logger.info("Doc sections ingested: %s", result)
     return {"status": "ok", **result}

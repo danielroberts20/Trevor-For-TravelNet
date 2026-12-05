@@ -17,6 +17,7 @@ from config import settings
 from logging_config import configure_logging
 from api.ingest import router as ingest_router
 from api.journal import router as journal_router
+from api.docs import router as docs_router
 
 configure_logging()
 # chromadb 0.5.5 calls posthog.capture() with the old signature; with a newer posthog every client
@@ -95,6 +96,7 @@ app.add_middleware(
 app.include_router(chat_router, prefix="/chat", tags=["chat"])
 app.include_router(ingest_router, prefix="/ingest")
 app.include_router(journal_router, prefix="/journal", tags=["journal"])
+app.include_router(docs_router, prefix="/help", tags=["help"])   # POST /help/ask; /docs is FastAPI's own API page
 
 @app.get("/health")
 async def health():
