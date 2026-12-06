@@ -187,3 +187,16 @@ def test_correlations_join_to_their_run(ml_db):
 
 def test_compute_power_is_denied():
     assert "compute_power" in db_client.DENIED_TABLES
+
+
+def test_create_figure_reads_through_the_same_authorizer(db):
+    """2026-12-06: charts became real; their SQL must meet the same table rules as query_db."""
+    from tools import create_figure
+    ok = create_figure.run("bar", "SELECT id, amount FROM transactions", "id", "amount", "t")
+    assert ok["figure"]["points"] == [{"x": 1, "y": -5.5}]
+    for sql in ("SELECT id, LENGTH(raw_exif) AS n FROM photo_metadata",
+                "SELECT id, LENGTH(message) AS n FROM log_digest",
+                "SELECT photo_id AS id, trevor_visible AS n FROM photo_comments"):
+        out = create_figure.run("bar", sql, "id", "n", "t")
+        assert "figure" not in out and "not available" in out["error"], sql
+    assert "figure" in create_figure.run("bar", "SELECT photo_id, 1 AS n FROM photos_visible", "photo_id", "n", "t")

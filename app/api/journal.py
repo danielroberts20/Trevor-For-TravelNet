@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field  # type: ignore
 
 from config import settings
 from api.auth_key import key_ok
+from api.steps import summarise_call  # noqa: F401  (shared with /chat; tests use journal.summarise_call)
 from llm.ollama import ComputeWarmingUp
 from llm.provider import get_provider
 from tools.query_db import TOOL_DEFINITION as QUERY_DB_TOOL
@@ -116,26 +117,6 @@ class InterviewRequest(BaseModel):
     date: str = Field(max_length=40)
     brief: str = Field(max_length=MAX_FACTS_CHARS)
     history: list[Turn] = []            # raw turns so far (assistant turns keep their <PLAN>/<NOTE> tags)
-
-
-def summarise_call(name: str, args: dict, result) -> dict:
-    """One 'what Trevor checked' line for the Dashboard."""
-    if name == "query_db":
-        n = result.get("row_count") if isinstance(result, dict) else None
-        err = result.get("error") if isinstance(result, dict) else None
-        return {"tool": name, "what": " ".join(str(args.get("sql", "")).split())[:240],
-                "result": f"error: {err}" if err else f"{n} row{'s' if n != 1 else ''}"}
-    if name == "search_journal":
-        hits = [r for r in result if isinstance(r, dict) and r.get("id")] if isinstance(result, list) else []
-        rng = " ".join(f"{k}={args[k]}" for k in ("date_from", "date_to") if args.get(k))
-        return {"tool": name, "what": f"{args.get('query', '')} {rng}".strip(),
-                "result": f"{len(hits)} earlier entr{'y' if len(hits) == 1 else 'ies'}"}
-    if name == "search_photos":
-        hits = [r for r in result if isinstance(r, dict) and r.get("photo_id")] if isinstance(result, list) else []
-        rng = " ".join(f"{k}={args[k]}" for k in ("date_from", "date_to") if args.get(k))
-        return {"tool": name, "what": f"{args.get('query', '')} {rng}".strip(),
-                "result": f"{len(hits)} photo{'s' if len(hits) != 1 else ''}"}
-    return {"tool": name, "what": str(args)[:200], "result": ""}
 
 
 async def run_interview_turn(provider, messages: list[dict], dispatch) -> tuple[str, list[dict]]:
