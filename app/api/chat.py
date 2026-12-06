@@ -29,6 +29,7 @@ from api.auth_key import key_ok
 from compute.manager import record_chat
 from tools.search_journal import TOOL_DEFINITION as SEARCH_JOURNAL_TOOL
 from tools.query_db import TOOL_DEFINITION as QUERY_DB_TOOL
+from api.steps import summarise_call, sources_from, add_sources
 from tools.create_figure import TOOL_DEFINITION as CREATE_FIGURE_TOOL
 from tools.search_docs import TOOL_DEFINITION as SEARCH_DOCS_TOOL
 from tools.search_photos import TOOL_DEFINITION as SEARCH_PHOTOS_TOOL
@@ -76,6 +77,11 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     response: str
     history: list[Message]
+    # How Trevor answered (for the Dashboard; older clients ignore them): one line per tool call, the journal
+    # entries, photos and doc sections its searches returned, and the charts create_figure made.
+    steps: list[dict] = []
+    sources: list[dict] = []
+    figures: list[dict] = []
 
 def _build_messages(request: ChatRequest, db_schema: str) -> list[dict]:
     """
@@ -93,7 +99,10 @@ def _build_messages(request: ChatRequest, db_schema: str) -> list[dict]:
 
 MAX_TOOL_ITERATIONS = 5
 
-async def _run_turn(messages: list[dict], provider, temperature: float) -> str:
+async def _run_turn(messages: list[dict], provider, temperature: float, work: dict | None = None) -> str:
+    """The tool loop. Returns the reply text. If `work` is given, it is filled with steps, sources and figures."""
+    if work is not None:
+        work.setdefault("steps", []); work.setdefault("sources", []); work.setdefault("figures", [])
     for i in range(MAX_TOOL_ITERATIONS):
         is_last = i == MAX_TOOL_ITERATIONS - 1
 
@@ -107,8 +116,10 @@ async def _run_turn(messages: list[dict], provider, temperature: float) -> str:
             })
 
         result = await provider.chat(messages, tools=TOOLS, temperature=temperature)
-        logger.info(result)
         finish_reason = result.get("finish_reason")
+        # Sizes and tool names only: replies and tool arguments hold the owner's private data.
+        logger.info("Chat step %d: finish=%s, tools=%s, %d characters", i + 1, finish_reason,
+                    [c.get("name") for c in result.get("tool_calls") or []], len(result.get("content") or ""))
 
         if finish_reason == "stop":
             return result["content"]
@@ -120,10 +131,18 @@ async def _run_turn(messages: list[dict], provider, temperature: float) -> str:
                 tool_result = await run_in_threadpool(_dispatch_tool, tool_call)
                 if inspect.isawaitable(tool_result):    # search_journal / search_docs / search_photos are async
                     tool_result = await tool_result
+                if work is not None:
+                    work["steps"].append(summarise_call(tool_call["name"], tool_call["arguments"], tool_result))
+                    add_sources(work["sources"], sources_from(tool_call["name"], tool_result))
+                # A chart goes to the client; the model only hears that it is ready.
+                if isinstance(tool_result, dict) and isinstance(tool_result.get("figure"), dict):
+                    if work is not None:
+                        work["figures"].append(tool_result["figure"])
+                    tool_result = {k: v for k, v in tool_result.items() if k != "figure"}
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tool_call["id"],
-                    "content": json.dumps(tool_result),
+                    "content": json.dumps(tool_result, default=str),
                 })
             continue
 
@@ -169,8 +188,10 @@ async def chat(
         db_schema = getattr(raw_request.app.state, "db_schema", "")
         messages = _build_messages(request, db_schema)
         provider = get_provider()
-        response_text = await _run_turn(messages, provider, temperature=request.reasoning_freedom / 10)
-        logger.info("LLM response: %s", response_text)
+        work: dict = {}
+        response_text = await _run_turn(messages, provider, temperature=request.reasoning_freedom / 10, work=work)
+        logger.info("Chat reply: %d characters, %d tool calls, %d charts",
+                    len(response_text or ""), len(work["steps"]), len(work["figures"]))
  
         record_chat()
  
@@ -179,7 +200,8 @@ async def chat(
             Message(role="assistant", content=response_text),
         ]
         
-        return ChatResponse(response=response_text, history=updated_history)
+        return ChatResponse(response=response_text, history=updated_history,
+                            steps=work["steps"], sources=work["sources"], figures=work["figures"])
  
     except ComputeWarmingUp as e:
         raise HTTPException(
