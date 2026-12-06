@@ -60,7 +60,7 @@ async def upsert_photos(photos: list[dict], reconcile: bool = False) -> dict:
     Unchanged text only refreshes the metadata (no embedding call), so the nightly reconcile is cheap.
     """
     from llm.provider import get_provider
-    from retrieval.chroma_client import get_collection, Collection
+    from retrieval.chroma_client import get_collection, Collection, refresh_metadata
 
     if reconcile and not photos:
         raise ValueError("Refusing to reconcile against an empty photo set")
@@ -78,7 +78,7 @@ async def upsert_photos(photos: list[dict], reconcile: bool = False) -> dict:
         meta = build_metadata(p, h)
         if (known.get(i) or {}).get("content_hash") == h:
             # Metadata only: passing documents would make Chroma re-embed with its own default model.
-            collection.update(ids=[i], metadatas=[meta])
+            refresh_metadata(collection, i, meta, known.get(i))
             refreshed += 1
             continue
         embedding = await provider.embed(etext)

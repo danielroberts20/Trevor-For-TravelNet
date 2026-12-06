@@ -53,3 +53,18 @@ def search(name: Collection, query_embedding: list[float], n_results: int = 5, w
     return [{"id": i, "text": doc, "metadata": meta, "distance": dist}
             for i, doc, meta, dist in zip(results["ids"][0], results["documents"][0],
                                           results["metadatas"][0], results["distances"][0])]
+
+
+def refresh_metadata(collection, doc_id: str, meta: dict, old_meta: dict | None) -> None:
+    """Set a document's metadata to exactly `meta` without re-embedding.
+
+    Chroma's update() merges metadata, so a field that is no longer set (a mood removed from an entry, a photo's
+    occasion cleared) would linger with its old value (audit TR-005). When keys were removed, the stored embedding and
+    document are re-upserted with the new metadata instead; nothing is embedded again.
+    """
+    if set(old_meta or {}) - set(meta):
+        got = collection.get(ids=[doc_id], include=["embeddings", "documents"])
+        collection.upsert(ids=[doc_id], embeddings=[got["embeddings"][0]], documents=[got["documents"][0]],
+                          metadatas=[meta])
+    else:
+        collection.update(ids=[doc_id], metadatas=[meta])

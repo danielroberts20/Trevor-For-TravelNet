@@ -29,7 +29,7 @@ def build_metadata(s: dict, content_hash: str) -> dict:
 async def upsert_docs(sections: list[dict], reconcile: bool = False) -> dict:
     """Upsert doc sections; with reconcile=True, delete sections not in `sections`."""
     from llm.provider import get_provider
-    from retrieval.chroma_client import get_collection, Collection
+    from retrieval.chroma_client import get_collection, Collection, refresh_metadata
 
     if reconcile and not sections:
         raise ValueError("Refusing to reconcile against an empty set of doc sections")
@@ -46,7 +46,7 @@ async def upsert_docs(sections: list[dict], reconcile: bool = False) -> dict:
         meta = build_metadata(s, h)
         if (known.get(s["id"]) or {}).get("content_hash") == h:
             # Metadata only: passing documents would make Chroma re-embed with its own default model.
-            collection.update(ids=[s["id"]], metadatas=[meta])
+            refresh_metadata(collection, s["id"], meta, known.get(s["id"]))
             refreshed += 1
             continue
         embedding = await provider.embed(etext)

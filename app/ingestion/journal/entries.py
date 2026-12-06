@@ -73,7 +73,7 @@ async def upsert_entries(entries: list[dict], reconcile: bool = False) -> dict:
     (no embedding call), so the nightly full reconcile is cheap.
     """
     from llm.provider import get_provider
-    from retrieval.chroma_client import get_collection, Collection
+    from retrieval.chroma_client import get_collection, Collection, refresh_metadata
 
     if reconcile and not entries:
         raise ValueError("Refusing to reconcile against an empty entry set")
@@ -91,7 +91,7 @@ async def upsert_entries(entries: list[dict], reconcile: bool = False) -> dict:
         if (known.get(e["id"]) or {}).get("content_hash") == h:
             # Metadata only: passing documents would make Chroma re-embed with its own
             # default (384-dim) model and fail against our 1536-dim collection.
-            collection.update(ids=[e["id"]], metadatas=[meta])
+            refresh_metadata(collection, e["id"], meta, known.get(e["id"]))
             refreshed += 1
             continue
         embedding = await provider.embed(etext)
