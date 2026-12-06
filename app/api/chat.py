@@ -25,6 +25,7 @@ from pydantic import BaseModel #type: ignore
 from datetime import date
 import json
 from config import settings
+from api.auth_key import key_ok
 from compute.manager import record_chat
 from tools.search_journal import TOOL_DEFINITION as SEARCH_JOURNAL_TOOL
 from tools.query_db import TOOL_DEFINITION as QUERY_DB_TOOL
@@ -161,7 +162,7 @@ async def chat(
     raw_request: Request,
     x_api_key: str = Header(default=""),
 ):
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
  
     try:
