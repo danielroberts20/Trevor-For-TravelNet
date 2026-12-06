@@ -13,6 +13,7 @@ from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel, Field
 
 from config import settings
+from api.auth_key import key_ok
 from tools.search_docs import TOOL_DEFINITION as SEARCH_DOCS_TOOL
 
 logger = logging.getLogger(__name__)
@@ -98,7 +99,7 @@ async def run_docs_turn(provider, messages: list[dict], sources: list[dict] | No
 
 @router.post("/ask", response_model=AskResponse)
 async def ask(request: AskRequest, x_api_key: str = Header(default="")):
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
     from llm.provider import get_provider
     messages = [{"role": "system", "content": SYSTEM_PROMPT}]

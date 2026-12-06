@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field  # type: ignore
 
 from config import settings
+from api.auth_key import key_ok
 from llm.ollama import ComputeWarmingUp
 from llm.provider import get_provider
 from tools.query_db import TOOL_DEFINITION as QUERY_DB_TOOL
@@ -48,7 +49,7 @@ def _effort() -> Optional[str]:
 
 
 def _auth(x_api_key: str) -> None:
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
 
 

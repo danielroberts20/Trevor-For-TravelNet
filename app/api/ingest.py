@@ -11,6 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, BackgroundTasks, Header, HTTPException
 from pydantic import BaseModel, ConfigDict
 from config import settings
+from api.auth_key import key_ok
 from ingestion.journal.entries import upsert_entries
 from ingestion.journal.ingest import ingest_from_zip
 from ingestion.photos import upsert_photos
@@ -111,7 +112,7 @@ async def ingest_journal(
     background_tasks: BackgroundTasks,
     x_api_key: str = Header(default=""),
 ):
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
 
     zip_path = Path(request.zip_path)
@@ -137,7 +138,7 @@ async def ingest_journal(
 @router.post("/entries")
 async def ingest_entries(request: EntriesRequest, x_api_key: str = Header(default="")):
     """Called by TravelNet when entries are saved (and nightly with reconcile=true)."""
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
     try:
         result = await upsert_entries([e.model_dump() for e in request.entries], request.reconcile)
@@ -151,7 +152,7 @@ async def ingest_entries(request: EntriesRequest, x_api_key: str = Header(defaul
 async def ingest_photos(request: PhotosRequest, x_api_key: str = Header(default="")):
     """Called by TravelNet after a photo-description batch, nightly with reconcile=true, and after a photo is
     hidden or deleted (reconcile), so the index only ever holds visible photos."""
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
     try:
         result = await upsert_photos([p.model_dump() for p in request.photos], request.reconcile)
@@ -164,7 +165,7 @@ async def ingest_photos(request: PhotosRequest, x_api_key: str = Header(default=
 @router.post("/docs")
 async def ingest_docs(request: DocsRequest, x_api_key: str = Header(default="")):
     """Called nightly by TravelNet with the complete public docs set (reconcile=true)."""
-    if x_api_key != settings.trevor_api_key:
+    if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
     try:
         result = await upsert_docs([s.model_dump() for s in request.sections], request.reconcile)
