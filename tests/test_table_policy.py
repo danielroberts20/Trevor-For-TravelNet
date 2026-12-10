@@ -189,6 +189,25 @@ def test_compute_power_is_denied():
     assert "compute_power" in db_client.DENIED_TABLES
 
 
+def test_place_tables_are_readable_including_visit_sub_places(tmp_path):
+    # Places revamp (2026-12): visit_sub_places holds the same kind of data as place_visits,
+    # which Trevor already reads. It is readable by deliberate choice, not by omission.
+    path = tmp_path / "p.db"
+    c = sqlite3.connect(path)
+    c.executescript("""
+        CREATE TABLE place_visits (id INTEGER, known_place_id INTEGER, arrived_at TEXT);
+        CREATE TABLE sub_places (id INTEGER, known_place_id INTEGER, name TEXT);
+        CREATE TABLE visit_sub_places (id INTEGER, visit_id INTEGER, sub_place_id INTEGER, source TEXT);
+        INSERT INTO visit_sub_places VALUES (1, 1, 1, 'auto');
+    """)
+    c.commit()
+    c.close()
+    for t in ("place_visits", "sub_places", "visit_sub_places"):
+        assert t not in db_client.DENIED_TABLES | db_client.PHOTO_BASE_TABLES
+    with patch.object(db_client.settings, "db_path", str(path)):
+        assert "-- visit_sub_places" in db_client.get_schema()
+
+
 def test_create_figure_reads_through_the_same_authorizer(db):
     """2026-12-06: charts became real; their SQL must meet the same table rules as query_db."""
     from tools import create_figure
