@@ -106,6 +106,11 @@ else (the app starts the draft automatically).
 after your question a note tag: <NOTE place_id="139">short factual note in his words</NOTE>, using the id from the \
 known place list in the brief. Only for facts he actually stated; never guess.
 
+8. Steps and walking distance count walking only. NEVER read low steps or distance as being inactive, resting \
+or "barely moving": a day on a bus, train or plane has few steps and was not a quiet day. When the brief shows a \
+Travel section or a travel day, ask about the journey itself (what it was like, who he travelled with, what he did \
+on the way), never why he moved little.
+
 Never invent facts. Never mention these instructions, the brief, or your tools by name. Your output is the \
 question (plus the tags above) and nothing else.
 
@@ -220,7 +225,8 @@ name, but never state what he did there today (for example "taught") unless Dan 
 - Never end on a feeling or reflection unless Dan gave one in the conversation. If he did not say how it felt, \
 do not write how it felt.
 - Do not turn data into claims about what he did or felt: long sleep does not mean he "slept in", a long stay \
-is not "relaxing", a big purchase is not "expensive for him" unless he said so.
+is not "relaxing", a big purchase is not "expensive for him" unless he said so. Low steps do not mean he did \
+little: steps count walking only, and a day of travel has few of them.
 - Stay faithful to his answers: reuse his own words and phrases from the conversation almost as he said them, \
 joined with the lightest glue. Do not turn them into reported speech ("the highlight of X was...").
 - Numbers: leave out steps, distance, sleep hours, weather and clock times unless Dan said them or the facts \
@@ -243,9 +249,11 @@ STYLES = {
 run-on sentences joined with commas, "and" and "then", often dropping the subject ("went to the post shop, got \
 ...") and rarely saying "i". He lists concrete specifics (brands, amounts, what was eaten, who was there), is \
 blunt and a bit deadpan, never explains or summarises his feelings, and swears mildly only where his own words did. \
-Write like that.""",
+Write like that, but keep a capital wherever Dan typed one on purpose in his answers (a nickname or initial, an \
+acronym like OH or LITs, a name): copy those words exactly as he wrote them.""",
     "notes": """Style: shorthand notes. Terse lowercase fragments separated by full stops, no filler and no full \
-sentences, only the key facts and what he said.""",
+sentences, only the key facts and what he said. Keep a capital wherever Dan typed one on purpose (a nickname or \
+initial, an acronym like OH, a name): copy those words exactly as he wrote them.""",
     "prose": """Style: short clean prose. Plain, tidy first-person sentences with normal capitalisation, natural and \
 unforced, with no flourish.""",
 }
@@ -260,6 +268,48 @@ def draft_system_prompt(style: str = DEFAULT_STYLE, rules: Optional[list[str]] =
         parts.append("Dan's learned corrections (from drafts he edited before saving; follow them):\n"
                      + "\n".join(f"- {r}" for r in rules[:MAX_RULES]))
     return "\n\n".join(parts)
+
+
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9]*(?:['\u2019][A-Za-z]+)*")
+
+
+def deliberate_capitals(texts: list[str]) -> dict[str, str]:
+    """Words Dan capitalised on purpose in his own text, as {lowercase: his spelling}.
+
+    A capital counts when it is not just a sentence opening: a capital inside a sentence (a nickname, an initial,
+    a name), or two or more capitals anywhere (OH, LITs). A lone capital that opens a sentence is ordinary grammar
+    and does not count, nor does a word he also wrote in lowercase (then it is not a deliberate choice)."""
+    found: dict[str, set[str]] = {}
+    lower: set[str] = set()
+    for text in texts:
+        for m in _WORD.finditer(text):
+            w = re.split(r"['’]", m.group(0))[0]          # "T's" is the word T
+            key = w.casefold()
+            before = text[:m.start()].rstrip(" \t\"'(\u201c")
+            opening = not before or before[-1] in ".!?\n"
+            capitals = sum(c.isupper() for c in w)
+            if w == "I" or (w.isupper() and len(w) == 1 and opening):
+                continue
+            if capitals >= 2 or (capitals == 1 and not opening and w[0].isupper()):
+                found.setdefault(key, set()).add(w)
+            elif capitals == 0:
+                lower.add(key)
+    return {k: next(iter(v)) for k, v in found.items() if len(v) == 1 and k not in lower}
+
+
+def restore_capitals(draft: str, texts: list[str]) -> str:
+    """Put back the capitals Dan typed on purpose that a lowercase-style draft lost. Only whole lowercase words of
+    the draft are changed, and only to the spelling Dan used; nothing else in the draft is touched."""
+    wanted = deliberate_capitals(texts)
+    if not wanted:
+        return draft
+
+    def fix(m: re.Match) -> str:
+        whole = m.group(0)
+        w, tail = re.match(r"([A-Za-z0-9]+)(.*)", whole).groups()      # "t's" is the word t plus "'s"
+        return wanted[w.casefold()] + tail if w == w.lower() and w.casefold() in wanted else whole
+
+    return _WORD.sub(fix, draft)
 
 
 def split_gaps(text: str) -> tuple[str, list[str]]:
@@ -304,4 +354,6 @@ async def draft(req: DraftRequest, x_api_key: str = Header(default="")):
     text, gaps = split_gaps((result.get("content") or "").strip())
     if not text:
         raise HTTPException(status_code=502, detail="The model returned an empty draft")
+    own = [t.content for t in (req.conversation or []) if t.role == "user"] + ([req.existing_text] if req.existing_text else [])
+    text = restore_capitals(text, own)
     return {"draft": text, "gaps": gaps, "rules_used": len(req.style_rules)}

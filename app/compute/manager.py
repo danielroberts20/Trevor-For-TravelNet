@@ -170,7 +170,7 @@ def wake_pc() -> None:
     try:
         with httpx.Client(timeout=5) as client:
             client.post(
-                f"{settings.travelnet_url}/compute/wake",
+                f"{settings.travelnet_url}/compute/wake", params={"source": "trevor"},
                 headers={"Authorization": f"Bearer {settings.travelnet_api_key}"},
             )
         logger.info("Wake request sent to TravelNet")
@@ -193,7 +193,7 @@ def shutdown_pc() -> None:
     try:
         with httpx.Client(timeout=5) as client:
             client.post(
-                f"{settings.travelnet_url}/compute/shutdown",
+                f"{settings.travelnet_url}/compute/shutdown", params={"source": "trevor"},
                 headers={"Authorization": f"Bearer {settings.travelnet_api_key}"},
             )
         logger.info("Shutdown request sent to TravelNet")
