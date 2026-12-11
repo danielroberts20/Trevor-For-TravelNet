@@ -111,3 +111,50 @@ def test_learned_rules_are_appended_and_capped():
 
 def test_too_many_style_rules_are_rejected_by_validation(client):
     assert post(client, {"date": "d", "facts": "f", "style_rules": ["x"] * 13}).status_code == 422
+
+
+# ---- capitals Dan typed on purpose survive a lowercase-style draft; steps are not movement -----------------------
+
+def test_deliberate_capitals_are_found_but_ordinary_sentence_openings_are_not():
+    own = ["Met T at the OH bunk. Then we went to the LITs meeting", "Went to the shop. Bought lunch with Aquastar staff"]
+    assert journal_api.deliberate_capitals(own) == {"t": "T", "oh": "OH", "lits": "LITs", "aquastar": "Aquastar"}
+    assert journal_api.deliberate_capitals(["Went home. I slept. We ate"]) == {}
+
+
+def test_a_word_he_also_wrote_in_lowercase_is_not_deliberate():
+    assert journal_api.deliberate_capitals(["oh well. then OH bunk"]) == {}
+
+
+def test_restore_capitals_puts_his_spelling_back_without_touching_anything_else():
+    draft = "met t at the oh bunk, went to the lits meeting, didn't see anyone else. t left early"
+    out = journal_api.restore_capitals(draft, ["Met T at the OH bunk and then the LITs meeting"])
+    assert out == "met T at the OH bunk, went to the LITs meeting, didn't see anyone else. T left early"
+    assert journal_api.restore_capitals(draft, ["no capitals here at all"]) == draft
+
+
+def test_restore_ignores_letters_inside_contractions_and_words_already_capitalised():
+    out = journal_api.restore_capitals("didn't get t's text. Tea with t", ["with T, then"])
+    assert out == "didn't get T's text. Tea with T"
+
+
+def test_endpoint_restores_capitals_from_his_answers_and_existing_text(client):
+    provider = MagicMock(); provider.chat = AsyncMock(return_value={"content": "slept in the oh bunk, then t drove to the lits"})
+    body = {"date": "d", "facts": "f",
+            "conversation": [{"role": "assistant", "content": "Where did you sleep? Was the Bus Station open?"},
+                             {"role": "user", "content": "In the OH bunk, T drove"}],
+            "existing_text": "dropped by the LITs"}
+    with patch.object(journal_api, "get_provider", return_value=provider):
+        r = post(client, body)
+    assert r.json()["draft"] == "slept in the OH bunk, then T drove to the LITs"     # Trevor's own capitals are not his
+
+
+def test_styles_ask_for_the_capitals_he_typed_on_purpose():
+    for style in ("voice", "notes"):
+        p = journal_api.draft_system_prompt(style)
+        assert "capital wherever Dan typed one on purpose" in p
+    assert "all lowercase" in journal_api.draft_system_prompt("voice")
+
+
+def test_prompts_say_steps_are_walking_only():
+    assert "count walking only" in journal_api.draft_system_prompt("voice")
+    assert 'barely moving' in journal_api.INTERVIEW_PROMPT and "the journey itself" in journal_api.INTERVIEW_PROMPT
