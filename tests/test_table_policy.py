@@ -30,6 +30,7 @@ def db(tmp_path):
         CREATE TABLE log_digest (id INTEGER, message TEXT);
         CREATE TABLE journal_draft_edits (id INTEGER, body TEXT);
         CREATE TABLE compute_power (id INTEGER, last_heartbeat_json TEXT);
+        CREATE TABLE category_feedback (id TEXT, category TEXT);
         INSERT INTO photo_metadata VALUES (1,'/p/1.heic','{"a":1}','2026-09-01',1.0,2.0,'Trip');
         INSERT INTO photo_metadata VALUES (2,'/p/SECRET.heic','{"gps":"x"}','2026-09-02',-37.8,145.0,'Hidden album');
         INSERT INTO photo_files VALUES (1,'a.jpg',0,NULL,NULL);
@@ -95,7 +96,7 @@ def test_base_photo_tables_are_unreachable_in_any_shape(db, sql):
     assert out["rows"] == [] and "not available" in out["error"]
 
 
-@pytest.mark.parametrize("table", ["log_digest", "journal_draft_edits", "compute_power"])
+@pytest.mark.parametrize("table", ["log_digest", "journal_draft_edits", "compute_power", "category_feedback"])
 def test_bookkeeping_tables_are_refused(db, table):
     out = db_client.query(f"SELECT * FROM {table}")
     assert out["rows"] == [] and "not available" in out["error"]
@@ -183,6 +184,10 @@ def test_correlations_join_to_their_run(ml_db):
     out = db_client.query("""SELECT c.spearman_rho FROM ml_feature_correlations c
                              JOIN ml_runs r ON r.id = c.run_id WHERE r.status = 'success'""")
     assert out["rows"] == [[0.33]]
+
+
+def test_category_feedback_is_denied():
+    assert "category_feedback" in db_client.DENIED_TABLES
 
 
 def test_compute_power_is_denied():
