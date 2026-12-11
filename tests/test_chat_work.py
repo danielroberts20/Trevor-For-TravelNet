@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from api import chat as C
-from api.steps import add_sources, sources_from, summarise_call
+from api.steps import SOURCE_TEXT_MAX, add_sources, sources_from, summarise_call
 from tests.conftest import TEST_API_KEY
 from tools import create_figure as F
 
@@ -79,18 +79,29 @@ def test_step_lines_for_every_tool():
     assert summarise_call("search_journal", {"query": "lake", "date_from": "2026-08-01"}, [])["what"] == "lake date_from=2026-08-01"
 
 
-def test_sources_are_links_only_and_deduplicated():
+def test_sources_are_deduplicated_and_only_journal_entries_carry_text():
     seen = []
-    add_sources(seen, sources_from("search_journal", [{"id": "e1", "date": "2026-08-02", "town": "Exampletown", "text": "x"},
+    add_sources(seen, sources_from("search_journal", [{"id": "e1", "date": "2026-08-02", "town": "Exampletown",
+                                                       "text": "  A long walk.\n\nThen rain.  "},
                                                       {"text": "No journal entries matched.", "metadata": {}}]))
     add_sources(seen, sources_from("search_photos", [{"photo_id": "7", "date": "2026-08-02", "summary": "x"}]))
-    add_sources(seen, sources_from("search_docs", [{"title": "Backups", "url": "https://d.example/b"},
+    add_sources(seen, sources_from("search_docs", [{"title": "Backups", "url": "https://d.example/b", "text": "doc body"},
                                                    {"title": "Bad", "url": "javascript:alert(1)"}]))
     add_sources(seen, sources_from("search_photos", [{"photo_id": 7}]))
-    assert seen == [{"kind": "journal", "id": "e1", "date": "2026-08-02", "place": "Exampletown"},
+    assert seen == [{"kind": "journal", "id": "e1", "date": "2026-08-02", "place": "Exampletown",
+                     "text": "A long walk.\n\nThen rain."},
                     {"kind": "photo", "photo_id": 7, "date": "2026-08-02"},
                     {"kind": "doc", "title": "Backups", "url": "https://d.example/b"}]
     assert sources_from("query_db", {"rows": []}) == []
+
+
+def test_journal_source_text_is_capped_and_optional():
+    long = "word " * 2000
+    [capped] = sources_from("search_journal", [{"id": "e1", "date": "2026-08-02", "text": long}])
+    assert len(capped["text"]) <= SOURCE_TEXT_MAX + 1 and capped["text"].endswith("…")
+    [blank] = sources_from("search_journal", [{"id": "e2", "date": "2026-08-03", "text": "   "}])
+    [missing] = sources_from("search_journal", [{"id": "e3", "date": "2026-08-04"}])
+    assert "text" not in blank and "text" not in missing
 
 
 # ---- the turn ------------------------------------------------------------------------------------------------------

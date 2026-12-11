@@ -3,9 +3,15 @@ What Trevor did to answer: one short line per tool call, and the sources its sea
 
 Shared by /chat and the journal interview. The Dashboard shows these under a reply ("How Trevor answered"). They
 are summaries for reading at a glance: the SQL and the search words, a count, never the rows themselves.
+
+Journal sources are the exception: each carries the entry's own text (capped at SOURCE_TEXT_MAX characters), so the
+Dashboard can show the passage behind a <CITE:id> marker. That text is Dan's journal, which the Dashboard already shows
+on its Journal page; nothing else (no rows, no photo descriptions, no doc text) is passed on.
 """
 
 from urllib.parse import urlparse
+
+SOURCE_TEXT_MAX = 4000   # characters of a journal entry kept on its source; longer entries end with "…"
 
 
 def _plural(n, one, many):
@@ -51,8 +57,16 @@ def _safe_url(url) -> str | None:
     return str(url) if p.scheme in ("http", "https") and p.netloc else None
 
 
+def _excerpt(text) -> str | None:
+    """The entry text for a journal source: whitespace kept (paragraphs matter), capped at SOURCE_TEXT_MAX."""
+    if not isinstance(text, str) or not text.strip():
+        return None
+    text = text.strip()
+    return text if len(text) <= SOURCE_TEXT_MAX else text[:SOURCE_TEXT_MAX].rstrip() + "…"
+
+
 def sources_from(name: str, result) -> list[dict]:
-    """What a search returned, as links for the page: journal entries, photos, doc sections."""
+    """What a search returned, for the page: journal entries (with their text), photos, doc sections (links)."""
     if not isinstance(result, list):
         return []
     out = []
@@ -60,8 +74,10 @@ def sources_from(name: str, result) -> list[dict]:
         if not isinstance(r, dict):
             continue
         if name == "search_journal" and r.get("id") and r.get("date"):
+            text = _excerpt(r.get("text"))
             out.append({"kind": "journal", "id": str(r["id"]), "date": r["date"],
-                        **({"place": r["town"]} if r.get("town") else {})})
+                        **({"place": r["town"]} if r.get("town") else {}),
+                        **({"text": text} if text else {})})
         elif name == "search_photos" and r.get("photo_id") is not None:
             try:
                 pid = int(r["photo_id"])
