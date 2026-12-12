@@ -7,7 +7,7 @@ directly to the API and tool_calls are returned in the response dict
 for the tool-calling loop in chat.py to handle.
 
 Model defaults (set via config):
-  Chat:   gpt-5.4-nano  (cheapest current model; swap to gpt-5.4 for demos)
+  Chat:   OPENAI_MODEL (gpt-5.4 in production; gpt-5.4-nano retold journal entries instead of answering)
   Embed:  text-embedding-3-small
 
 Prompt caching: OpenAI automatically caches repeated prompt prefixes

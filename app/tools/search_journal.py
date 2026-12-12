@@ -9,7 +9,11 @@ result says how reliable it is (when it was written relative to what it describe
 so the model can weigh a same-day account differently from a memory written weeks later.
 """
 
-from datetime import date
+from datetime import date, timedelta
+
+# Longest written_from..written_to span. The filter is a list of dates (Chroma range filters are numeric-only and
+# written_date is stored as text), so it is capped to keep the query small.
+MAX_WRITTEN_SPAN_DAYS = 400
 
 # Entries written more than this many days after the day they describe are
 # reconstructed from memory. Mirrors TravelNet's JOURNAL_RETRO_COUNT_DAYS.
@@ -25,7 +29,8 @@ TOOL_DEFINITION = {
             "Search Dan's travel journal entries for content semantically related to a query. "
             "Use for questions about experiences, feelings, reflections, or events described in the journal. "
             "Optionally limit to a period with date_from/date_to (YYYY-MM-DD, about the day described, not "
-            "the day written). Each result has an id (cite it), the date(s) it is about, how it was written "
+            "the day written). To find entries by the day Dan wrote them (e.g. \"what did I write on 6 December\"), "
+            "use written_from/written_to instead. Each result has an id (cite it), the date(s) it is about, how it was written "
             "(provenance, lag_days, reliability) and its mood (valence and valence_source). "
             "Unconfirmed drafts generated from telemetry are excluded unless include_drafts is true."
         ),
@@ -36,6 +41,8 @@ TOOL_DEFINITION = {
                 "n_results": {"type": "integer", "description": "Number of journal entries to retrieve (default 5).", "default": 5},
                 "date_from": {"type": "string", "description": "Only entries about days on or after this date (YYYY-MM-DD)."},
                 "date_to": {"type": "string", "description": "Only entries about days on or before this date (YYYY-MM-DD)."},
+                "written_from": {"type": "string", "description": "Only entries written on or after this date (YYYY-MM-DD), whatever day they are about."},
+                "written_to": {"type": "string", "description": "Only entries written on or before this date (YYYY-MM-DD). At most 400 days after written_from."},
                 "include_drafts": {"type": "boolean", "description": "Include unconfirmed drafts generated from telemetry (default false).", "default": False},
             },
             "required": ["query"],
@@ -56,13 +63,31 @@ def describe_reliability(provenance: str, lag_days: int | None, source: str | No
     return "written at the time"
 
 
-def build_where(date_from: str | None, date_to: str | None, include_drafts: bool) -> dict | None:
-    """Metadata filter: entries OVERLAPPING [date_from, date_to], minus drafts unless asked."""
+def written_dates(written_from: str | None, written_to: str | None) -> list[str] | None:
+    """Every day in [written_from, written_to] as YYYY-MM-DD, or None if neither is given. One alone means that day."""
+    if not written_from and not written_to:
+        return None
+    start = date.fromisoformat(written_from or written_to)
+    end = date.fromisoformat(written_to or written_from)
+    if end < start:
+        start, end = end, start
+    if (end - start).days >= MAX_WRITTEN_SPAN_DAYS:
+        raise ValueError(f"written_from and written_to must be under {MAX_WRITTEN_SPAN_DAYS} days apart.")
+    return [(start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1)]
+
+
+def build_where(date_from: str | None, date_to: str | None, include_drafts: bool,
+                written_from: str | None = None, written_to: str | None = None) -> dict | None:
+    """Metadata filter: entries OVERLAPPING [date_from, date_to] and written in [written_from, written_to],
+    minus drafts unless asked."""
     clauses = []
     if date_from:
         clauses.append({"date_end_ord": {"$gte": date.fromisoformat(date_from).toordinal()}})
     if date_to:
         clauses.append({"date_ord": {"$lte": date.fromisoformat(date_to).toordinal()}})
+    written = written_dates(written_from, written_to)
+    if written:
+        clauses.append({"written_date": {"$in": written}})
     if not include_drafts:
         clauses.append({"provenance": {"$ne": "drafted_from_telemetry"}})
     if not clauses:
@@ -95,7 +120,8 @@ def format_result(hit: dict) -> dict:
 
 
 async def run(query: str, n_results: int = 5, date_from: str | None = None,
-              date_to: str | None = None, include_drafts: bool = False) -> list[dict]:
+              date_to: str | None = None, include_drafts: bool = False,
+              written_from: str | None = None, written_to: str | None = None) -> list[dict]:
     from llm.provider import get_provider
     from retrieval.chroma_client import search, Collection, get_collection
 
@@ -107,9 +133,11 @@ async def run(query: str, n_results: int = 5, date_from: str | None = None,
         return [{"text": "No journal entries have been ingested yet.", "metadata": {}}]
 
     try:
-        where = build_where(date_from, date_to, include_drafts)
-    except ValueError:
-        return [{"text": "date_from and date_to must be YYYY-MM-DD.", "metadata": {}}]
+        where = build_where(date_from, date_to, include_drafts, written_from, written_to)
+    except ValueError as e:
+        if "days apart" in str(e):
+            return [{"text": str(e), "metadata": {}}]
+        return [{"text": "Dates (date_from, date_to, written_from, written_to) must be YYYY-MM-DD.", "metadata": {}}]
 
     provider = get_provider()
     embedding = await provider.embed(query)

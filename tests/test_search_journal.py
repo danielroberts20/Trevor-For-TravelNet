@@ -20,6 +20,25 @@ def test_where_filters_overlap_and_exclude_drafts_by_default():
     assert sj.build_where("2026-09-01", None, True) == {"date_end_ord": {"$gte": date(2026, 9, 1).toordinal()}}
 
 
+def test_written_filter_lists_each_day_and_combines_with_the_about_filter():
+    assert sj.written_dates(None, None) is None
+    assert sj.written_dates("2026-12-06", None) == ["2026-12-06"]           # one bound alone means that day
+    assert sj.written_dates("2026-12-07", "2026-12-05") == ["2026-12-05", "2026-12-06", "2026-12-07"]
+    assert sj.build_where(None, None, True, "2026-12-06", "2026-12-06") == {"written_date": {"$in": ["2026-12-06"]}}
+    w = sj.build_where("2026-10-01", None, False, written_from="2026-12-06")
+    assert w == {"$and": [
+        {"date_end_ord": {"$gte": date(2026, 10, 1).toordinal()}},
+        {"written_date": {"$in": ["2026-12-06"]}},
+        {"provenance": {"$ne": "drafted_from_telemetry"}},
+    ]}
+
+
+def test_written_filter_span_is_capped():
+    import pytest
+    with pytest.raises(ValueError, match="days apart"):
+        sj.written_dates("2026-01-01", "2027-06-01")
+
+
 def test_reliability_wording():
     assert sj.describe_reliability("contemporaneous", None) == "written at the time"
     assert "fairly fresh" in sj.describe_reliability("retro", 2)
@@ -77,6 +96,16 @@ def test_run_rejects_bad_dates_and_reports_no_matches():
     with patch("retrieval.chroma_client.get_collection", return_value=coll), \
          patch("retrieval.chroma_client.search", return_value=[]), patch("llm.provider.get_provider", return_value=provider):
         assert "No journal entries matched" in asyncio.run(sj.run("x"))[0]["text"]
+
+
+def test_run_filters_by_written_date_and_explains_a_too_long_span():
+    out, search = _run(written_from="2026-12-06", written_to="2026-12-06")
+    assert out[0]["id"] == "e1"
+    assert {"written_date": {"$in": ["2026-12-06"]}} in search.call_args.kwargs["where"]["$and"]
+    out, search = _run(written_from="2025-01-01", written_to="2026-12-06")
+    assert "days apart" in out[0]["text"] and not search.called
+    out, search = _run(written_from="6 Dec")
+    assert "YYYY-MM-DD" in out[0]["text"] and not search.called
 
 
 def test_chat_loop_awaits_async_tools_instead_of_serialising_a_coroutine():
