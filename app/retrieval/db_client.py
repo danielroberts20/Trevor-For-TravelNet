@@ -47,6 +47,8 @@ DENIED_TABLES = frozenset({
     "watchdog_heartbeat", "health_gap_events", "journal_draft_edits", "ml_day_embeddings",
     "compute_power",   # the GPU PC's wakes, leases and power-guard heartbeats (incl. admin SSH login addresses)
     "category_feedback",   # the owner's review answers on auto-categorised transactions: bookkeeping for the categoriser, not travel data
+    "bank_accounts",       # bank API account settings and sync state (institutions, consent dates, errors): bookkeeping
+    "transactions_staging",   # shadow copies of bank API transactions, not yet trusted: reading them would double-count spend
 })
 
 
