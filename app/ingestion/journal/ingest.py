@@ -82,7 +82,7 @@ async def send_to_travelnet(payloads: list[dict]) -> dict:
         resp = await client.post(
             f"{settings.travelnet_url}/upload/journal/import",
             json={"entries": payloads},
-            headers={"Authorization": f"Bearer {settings.travelnet_api_key}"},
+            headers={"Authorization": f"Bearer {settings.trevor_api_key}"},
         )
     resp.raise_for_status()
     return resp.json()
