@@ -42,9 +42,11 @@ class Settings(BaseSettings):
     # Ingestion filter
     travel_start_date: str = Field(alias="TRAVEL_START_DATE")
 
-    # TravelNet API (same Docker network — use service name, not Tailscale hostname)
+    # TravelNet API (same Docker network — use service name, not Tailscale hostname). Trevor authenticates to TravelNet
+    # with its own TREVOR_API_KEY (below), the secret TravelNet already sends to Trevor; TravelNet accepts it only on the
+    # routes Trevor calls (journal import, PC wake and shutdown). TRAVELNET_API_KEY, the old shared upload token, is no
+    # longer read (plan: docs plans/NARROW_TOKENS.md).
     travelnet_url: str = Field(alias="TRAVELNET_URL")
-    travelnet_api_key: str = Field(alias="TRAVELNET_API_KEY")
  
     # Compute node SSH (used by Trevor for polling PC state only)
     compute_host: str = Field(alias="COMPUTE_HOST")
