@@ -49,6 +49,7 @@ DENIED_TABLES = frozenset({
     "category_feedback",   # the owner's review answers on auto-categorised transactions: bookkeeping for the categoriser, not travel data
     "bank_accounts",       # bank API account settings and sync state (institutions, consent dates, errors): bookkeeping
     "transactions_staging",   # shadow copies of bank API transactions, not yet trusted: reading them would double-count spend
+    "schema_version",      # the schema ledger (versions applied): bookkeeping. The `periods` table stays readable on purpose.
 })
 
 
