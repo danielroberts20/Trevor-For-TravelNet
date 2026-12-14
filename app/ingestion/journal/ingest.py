@@ -12,7 +12,8 @@ Usage:
     python -m ingestion.journal.ingest --input /path/to/export.zip --zip
     python -m ingestion.journal.ingest --input /path/to/export_dir
 
-Entries before TRAVEL_START_DATE, and entries without prose, are skipped.
+Entries before the first period's start (TravelNet's `periods` table), and entries without prose, are skipped.
+If the periods cannot be read, no date filter is applied.
 """
 
 import argparse
@@ -26,6 +27,7 @@ import httpx
 
 from ingestion.journal.parse import JournalEntry, parse_entry
 from config import settings
+from retrieval.periods import first_period_start
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +114,7 @@ async def ingest(input_dir: Path) -> dict:
 
     payloads: list[dict] = []
     excluded = 0
+    record_start = first_period_start()      # ISO date or None (then nothing is dropped by date)
     for html_path in html_files:
         try:
             entry = parse_entry(html_path, resources_dir)
@@ -124,7 +127,7 @@ async def ingest(input_dir: Path) -> dict:
             excluded += 1
             continue
 
-        if entry.timestamp_local.date().isoformat() < settings.travel_start_date:
+        if record_start and entry.timestamp_local.date().isoformat() < record_start:
             excluded += 1
             continue
         if not entry.journal_prose:

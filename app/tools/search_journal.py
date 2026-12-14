@@ -11,12 +11,15 @@ so the model can weigh a same-day account differently from a memory written week
 
 from datetime import date, timedelta
 
+from retrieval.periods import retro_days_for
+
 # Longest written_from..written_to span. The filter is a list of dates (Chroma range filters are numeric-only and
 # written_date is stored as text), so it is capped to keep the query small.
 MAX_WRITTEN_SPAN_DAYS = 400
 
 # Entries written more than this many days after the day they describe are
-# reconstructed from memory. Mirrors TravelNet's JOURNAL_RETRO_COUNT_DAYS.
+# reconstructed from memory. Mirrors TravelNet's JOURNAL_RETRO_COUNT_DAYS; the limit of the period the entry's day falls in
+# (retrieval/periods.py) wins when it has one.
 RELIABLE_LAG_DAYS = 3
 
 # Tool definition in OpenAI function-calling format.
@@ -51,13 +54,14 @@ TOOL_DEFINITION = {
 }
 
 
-def describe_reliability(provenance: str, lag_days: int | None, source: str | None = None) -> str:
+def describe_reliability(provenance: str, lag_days: int | None, source: str | None = None,
+                         fresh_within_days: int = RELIABLE_LAG_DAYS) -> str:
     if provenance == "drafted_from_telemetry":
         return "unconfirmed draft generated from data, not Dan's own account"
     if provenance == "retro":
         lag = lag_days or 0
         note = "; started from an AI draft built from recorded data, which Dan edited and confirmed" if source == "drafted" else ""
-        if lag <= RELIABLE_LAG_DAYS:
+        if lag <= fresh_within_days:
             return f"written {lag} day{'s' if lag != 1 else ''} after the fact, still fairly fresh{note}"
         return f"written {lag} days after the fact, reconstructed from memory (less reliable){note}"
     return "written at the time"
@@ -106,7 +110,8 @@ def format_result(hit: dict) -> dict:
         "written_date": m.get("written_date"),
         "provenance": provenance,
         "lag_days": m.get("lag_days"),
-        "reliability": describe_reliability(provenance, m.get("lag_days"), m.get("source")),
+        "reliability": describe_reliability(provenance, m.get("lag_days"), m.get("source"),
+                                             retro_days_for(m.get("date"))),
         "town": m.get("town"),
         "country": m.get("country"),
         "valence": m.get("valence"),

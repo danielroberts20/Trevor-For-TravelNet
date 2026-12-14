@@ -130,7 +130,7 @@ For each entry HTML:
   - Separate mood, location, and media assets
         │
         ▼
-Filter: skip entries before TRAVEL_START_DATE
+Filter: skip entries before the first period's start (read from TravelNet's `periods` table)
         │
         ▼
 Idempotency check: skip already-processed filenames
@@ -353,7 +353,6 @@ Ingestion is idempotent — re-running on the same export skips existing entries
 | `ANTHROPIC_API_KEY` | — | Required if provider is `anthropic` |
 | `DB_PATH` | `/data/travel.db` | Path to TravelNet SQLite database (inside container) |
 | `CHROMA_PATH` | `/chroma` | Path to Chroma persistent storage (inside container) |
-| `TRAVEL_START_DATE` | `YYYY-MM-DD` | Entries before this date are excluded from ingestion |
 | `TREVOR_API_KEY` | `changeme` | Bearer token for `/chat` and `/explain` endpoints |
 | `ANONYMIZED_TELEMETRY` | — | Set to `False` to silence Chroma telemetry logs |
 

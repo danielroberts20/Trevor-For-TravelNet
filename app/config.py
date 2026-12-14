@@ -39,9 +39,6 @@ class Settings(BaseSettings):
     # Some newer models reject function tools unless this is "none" (chat-completions API). Empty = not sent.
     journal_reasoning_effort: str = Field(default="", alias="JOURNAL_REASONING_EFFORT")
 
-    # Ingestion filter
-    travel_start_date: str = Field(alias="TRAVEL_START_DATE")
-
     # TravelNet API (same Docker network — use service name, not Tailscale hostname). Trevor authenticates to TravelNet
     # with its own TREVOR_API_KEY (below), the secret TravelNet already sends to Trevor; TravelNet accepts it only on the
     # routes Trevor calls (journal import, PC wake and shutdown). TRAVELNET_API_KEY, the old shared upload token, is no
