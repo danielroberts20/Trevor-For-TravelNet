@@ -7,7 +7,6 @@ Endpoints for Trevor-powered insights (the master switch and monthly cap are enf
   GET  /insights/brief/latest  What the Overview card shows: the latest stored brief, marked paused when the gate is closed
 Both need the same X-API-Key as /chat.
 """
-import json
 import logging
 
 from fastapi import APIRouter, Header, HTTPException  # type: ignore
@@ -50,7 +49,5 @@ async def latest_brief(x_api_key: str = Header(default="")):
     with store.connect() as c:
         r = c.execute("SELECT * FROM trevor_insights WHERE feature=? AND undone=0 ORDER BY subject DESC, id DESC LIMIT 1",
                       (briefs.FEATURE,)).fetchone()
-    row = None
-    if r:
-        row = dict(r); row["evidence"] = json.loads(row["evidence"])
+    row = store._row(r) if r else None
     return {"paused": not d.allowed, "reason": None if d.allowed else d.reason, "insight": _present(row)}

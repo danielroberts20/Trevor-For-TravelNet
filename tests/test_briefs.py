@@ -95,3 +95,25 @@ def test_endpoints_need_the_api_key():
     c = TestClient(app)
     assert c.post("/insights/brief", json={"date": "d", "facts": {}}).status_code == 401
     assert c.get("/insights/brief/latest").status_code == 401
+
+
+def test_latest_endpoint_returns_the_parsed_brief(tmp_path, monkeypatch):
+    """Regression: the stored content is JSON-encoded once; the endpoint must decode it before parsing the brief."""
+    from unittest.mock import patch
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.insights import router
+    from config import settings
+    db = str(tmp_path / "t.db")
+    store.put_insight("brief", "2026-12-17", good("Fine day."), ["day"], path=db)
+    monkeypatch.setattr(store, "connect", lambda path=None, _c=store.connect: _c(db))
+
+    async def allowed(feature):
+        return gate.Decision(True, "ok")
+
+    app = FastAPI(); app.include_router(router, prefix="/insights")
+    with patch("api.insights.gate.check", allowed):
+        r = TestClient(app).get("/insights/brief/latest", headers={"X-API-Key": settings.trevor_api_key})
+    body = r.json()
+    assert r.status_code == 200 and body["paused"] is False
+    assert body["insight"]["brief"]["headline"] == "Fine day." and body["insight"]["subject"] == "2026-12-17"
