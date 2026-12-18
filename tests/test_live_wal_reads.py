@@ -7,6 +7,12 @@ import pytest
 from retrieval import db_client
 
 
+@pytest.fixture(autouse=True)
+def _scratch_table_is_readable():
+    with patch.object(db_client, "READABLE_TABLES", db_client.READABLE_TABLES | {"t"}):
+        yield
+
+
 @pytest.fixture
 def live_db(tmp_path):
     path = tmp_path / "live.db"

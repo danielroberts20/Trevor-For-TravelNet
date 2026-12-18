@@ -5,7 +5,7 @@ services:
     mem_limit: 512m
     env_file: .env
     volumes:
-      - ./app:/app                                           # bind-mount for dev (hot reload)
+      - ./app:/app:ro                                        # bind-mount (hot reload); read-only so the process cannot rewrite its own code or prompt
       - /mnt/ssd/docker/services/travelnet/data:/data:ro
       - /mnt/ssd/docker/services/Trevor/chroma:/chroma
       - /home/dan/services/TravelNet/travel.yml:/config/travel.yml:ro # SSOT for travel. Injected in to prompt.
@@ -13,7 +13,15 @@ services:
       # A directory on purpose: a missing single-file mount source would be created as a root-owned dir.
       - /home/dan/.config/travelnet-compute:/run/secrets/compute:ro
     ports:
-      - "8300:8300"
+      - "127.0.0.1:8300:8300"   # loopback only: the Dashboard and TravelNet reach Trevor as http://trevor:8300 on the Docker network
+    # Hardening (privacy audit 2026-12-18). Root is kept for now because the Chroma folders are root-owned; the
+    # capabilities are cut to the one it needs to write files owned by uid 1000.
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      - PYTHONDONTWRITEBYTECODE=1
     restart: unless-stopped
     healthcheck:           # /docs is static; /health opens a Chroma client on every call, too heavy for a 30 s probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8300/docs', timeout=5)"]

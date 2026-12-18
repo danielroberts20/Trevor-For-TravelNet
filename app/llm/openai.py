@@ -37,6 +37,7 @@ class OpenAIProvider(BaseLLMProvider):
             "model": model or settings.openai_model,
             "messages": messages,
             "temperature": temperature,
+            "store": False,      # never keep these conversations in OpenAI's stored-completions feature
         }
         if reasoning_effort:
             kwargs["reasoning_effort"] = reasoning_effort
