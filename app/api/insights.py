@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from api.auth_key import key_ok
 from config import settings
-from insights import briefs, explain, gate, store
+from insights import briefs, explain, gate, names, store
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -102,3 +102,32 @@ async def recent_explanations(feature: str, limit: int = 5, hours: int = 48, x_a
                          "ORDER BY id DESC LIMIT ?", (feature, f"-{max(1, min(hours, 720))} hours", limit)).fetchall()
     d = await gate.check(feature)
     return {"paused": not d.allowed, "items": [_present_explanation(store._row(r)) for r in rows]}
+
+
+class NameItem(BaseModel):
+    key: str
+    raw_text: str
+    currency: str = ""
+    count: int = 0
+    usual_amount: float | None = None
+
+
+class NameRequest(BaseModel):
+    items: list[NameItem]
+
+
+@router.post("/propose-names")
+async def propose_names(req: NameRequest, x_api_key: str = Header(default="")):
+    """Finance proposals: a suggested friendly name per merchant string. Suggestions only; nothing is written to
+    TravelNet. At most 12 merchants per call; the first paused/capped answer ends the batch."""
+    if not key_ok(x_api_key, settings.trevor_api_key):
+        raise HTTPException(status_code=401, detail="Unauthorised")
+    results: dict = {}
+    paused = None
+    for it in req.items[:12]:
+        out = await names.propose_name(it.raw_text[:200], {"currency": it.currency, "count": it.count, "usual_amount": it.usual_amount})
+        if out["status"] == "paused":
+            paused = out.get("reason")
+            break
+        results[it.key] = out["proposal"]
+    return {"paused": paused is not None, "reason": paused, "proposals": results}
