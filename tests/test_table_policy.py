@@ -343,3 +343,18 @@ def test_denied_columns_are_not_shown_to_the_model(raw_db):
     block = schema.split("-- transactions")[1].split("\n\n")[0]
     assert "description" in block and "raw" not in block.replace("description", "")
     assert "raw_json" not in schema
+
+
+def test_overland_and_weather_raw_payloads_are_not_readable(db):
+    c = sqlite3.connect(db)
+    c.executescript("""
+        CREATE TABLE location_overland (id INTEGER PRIMARY KEY, latitude REAL, raw_json TEXT);
+        INSERT INTO location_overland VALUES (1, -37.8, '{"wifi": "HOME-SSID"}');
+    """)
+    c.commit()
+    c.close()
+    out = db_client.query("SELECT * FROM location_overland")
+    assert "error" not in out and out["rows"][0][:2] == [1, -37.8]
+    assert "HOME-SSID" not in str(out)
+    assert "HOME-SSID" not in str(db_client.query("SELECT raw_json FROM location_overland"))
+    assert "raw_json" not in db_client.get_schema().split("-- location_overland")[1].split("\n\n")[0]

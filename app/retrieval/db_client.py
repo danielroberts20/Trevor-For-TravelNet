@@ -79,7 +79,11 @@ READABLE_TABLES = frozenset({
 # Columns the model never needs and that hold other people's details: the raw bank row (card holder name, card last
 # four, payee account number, attachment) and the geocoder's raw JSON. A read of one returns NULL (SQLITE_IGNORE)
 # instead of failing, so `SELECT *` keeps working. The normalised columns carry everything Trevor needs.
-DENIED_COLUMNS = frozenset({("transactions", "raw"), ("places", "raw_json")})
+DENIED_COLUMNS = frozenset({
+    ("transactions", "raw"), ("places", "raw_json"),
+    ("location_overland", "raw_json"),   # the raw Overland point: Wi-Fi name and device id (the useful fields are columns)
+    ("weather_daily", "raw_json"), ("weather_hourly", "raw_json"),
+})
 
 
 def _authorizer(action, arg1, arg2, dbname, source):
