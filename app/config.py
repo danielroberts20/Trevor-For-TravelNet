@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     chroma_path: str = Field(alias="CHROMA_PATH")
     # Trevor's own writable database (insights and the cost ledger). Separate from travel.db, which stays read-only here.
     state_path: str = Field(default="/state/trevor.db", alias="STATE_PATH")
+    # Read replica of travel.db for BACKGROUND jobs (TravelNet refreshes it daily). Chat reads the live database.
+    db_replica_path: str = Field(default="/data/replica/travel_replica.db", alias="DB_REPLICA_PATH")
 
     # Model for the journal interview and drafts only (empty = use the provider's default model).
     # A larger model than the everyday chat one: interviews need multi-step lookups.
