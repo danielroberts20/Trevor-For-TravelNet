@@ -110,6 +110,24 @@ def _authorizer(action, arg1, arg2, dbname, source):
     return sqlite3.SQLITE_DENY       # nothing but reads: no writes, PRAGMA, ATTACH, ...
 
 
+def open_replica() -> sqlite3.Connection:
+    """The daily read replica, for background jobs. TravelNet writes it as a finished rollback-mode file and swaps it
+    in atomically, so it is opened immutable: no -wal or -shm files are needed on the read-only mount."""
+    return sqlite3.connect(f"file:{settings.db_replica_path}?mode=ro&immutable=1", uri=True)
+
+
+def replica_info() -> dict:
+    """Whether the replica exists and how old it is: background insights quote this as their "as of"."""
+    import os
+    from datetime import datetime, timezone
+    try:
+        mtime = os.stat(settings.db_replica_path).st_mtime
+    except OSError:
+        return {"exists": False, "as_of": None, "age_seconds": None}
+    return {"exists": True, "as_of": datetime.fromtimestamp(mtime, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "age_seconds": int(max(0, time.time() - mtime))}
+
+
 def open_readonly() -> sqlite3.Connection:
     """Read-only connection that sees everything TravelNet has committed, including the not-yet-checkpointed -wal.
 
@@ -129,8 +147,8 @@ def open_readonly() -> sqlite3.Connection:
     return sqlite3.connect(f"{base}&immutable=1", uri=True)
 
 
-def _get_conn() -> sqlite3.Connection:
-    conn = open_readonly()
+def _get_conn(replica: bool = False) -> sqlite3.Connection:
+    conn = open_replica() if replica else open_readonly()
     conn.row_factory = sqlite3.Row
     conn.set_authorizer(_authorizer)
     return conn
@@ -143,7 +161,7 @@ def _is_select(sql: str) -> bool:
     return parsed[0].get_type() == "SELECT"
 
 
-def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float | None = None) -> dict:
+def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float | None = None, replica: bool = False) -> dict:
     if not _is_select(sql):
         raise ValueError(f"Only SELECT queries are permitted. Got: {sql[:80]!r}")
     try:
@@ -152,7 +170,7 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
         row_limit = 100
     row_limit = max(1, min(row_limit, MAX_ROWS))
     deadline = time.monotonic() + (QUERY_TIMEOUT_S if timeout_s is None else timeout_s)
-    conn = _get_conn()
+    conn = _get_conn(replica)
     # Abort the statement once the deadline passes: SQLite raises "interrupted" from inside the query.
     conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, _PROGRESS_EVERY)
     try:
