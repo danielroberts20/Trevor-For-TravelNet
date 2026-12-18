@@ -45,3 +45,6 @@ AppleJournalEntries/
 
 # Local audit notes
 AUDIT.md
+
+# Eval runs: raw answers contain personal data
+evals/results/
