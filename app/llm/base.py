@@ -16,6 +16,7 @@ class BaseLLMProvider(ABC):
         temperature: float = 0.7,
         model: str | None = None,
         reasoning_effort: str | None = None,
+        data_class: str = "personal",
     ) -> dict:
         """
         Send a chat request.
@@ -26,6 +27,7 @@ class BaseLLMProvider(ABC):
             temperature: Sampling temperature.
             model: Optional model override for this call (providers that cannot switch ignore it).
             reasoning_effort: Optional reasoning setting passed to models that support it.
+            data_class: "personal" (default) or "non_personal". Only the Anthropic provider acts on it: it refuses personal data.
 
         Returns:
             Dict with at minimum:
