@@ -18,9 +18,9 @@ def db(tmp_path):
     path = tmp_path / "t.db"
     c = sqlite3.connect(path)
     c.executescript("""
-        CREATE TABLE periods (id INTEGER PRIMARY KEY, name TEXT, start_date TEXT, end_date TEXT, journal_retro_days INTEGER);
-        INSERT INTO periods VALUES (1, 'Travel', '2026-06-11', '2029-05-31', NULL);
-        INSERT INTO periods VALUES (2, 'Home', '2029-06-01', NULL, 10);
+        CREATE TABLE periods (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, start_date TEXT, end_date TEXT, journal_retro_days INTEGER);
+        INSERT INTO periods VALUES (1, 'Travel', 'travel', '2026-06-11', '2029-05-31', NULL);
+        INSERT INTO periods VALUES (2, 'Home', 'home', '2029-06-01', NULL, 10);
     """)
     c.commit(); c.close()
     with patch.object(settings, "db_path", str(path)):
@@ -46,7 +46,7 @@ def test_missing_table_or_column_gives_defaults(tmp_path):
         assert periods.retro_days_for("2026-07-01") == 3
     old = tmp_path / "old.db"
     c = sqlite3.connect(old)
-    c.execute("CREATE TABLE periods (id INTEGER, start_date TEXT, end_date TEXT)")   # no journal_retro_days yet
+    c.execute("CREATE TABLE periods (id INTEGER, start_date TEXT, end_date TEXT)")   # no journal_retro_days or kind yet
     c.commit(); c.close()
     with patch.object(settings, "db_path", str(old)):
         assert periods.load_periods() == []
@@ -108,3 +108,26 @@ def test_ingest_keeps_everything_when_periods_are_unreadable(tmp_path):
     with patch.object(settings, "db_path", str(tmp_path / "nope.db")):
         out, sent = _run(tmp_path, ["2020-01-01", "2026-09-01"])
     assert sent == ["2020-01-01", "2026-09-01"] and out["excluded"] == 0
+
+
+# ---- the departure date in the system prompt (step 6a) ----------------------------------------------------------
+
+def test_travel_start_picks_the_travel_period(db):
+    assert periods.travel_start("2026-09-01") == "2026-06-11"
+    assert periods.travel_start("2029-07-01") == "2026-06-11"          # after it ended, the home period does not count
+    assert periods.travel_start("2026-01-01") == "2026-06-11"          # before it starts, the upcoming one
+
+
+def test_travel_start_unknown_without_periods(tmp_path):
+    with patch.object(settings, "db_path", str(tmp_path / "nope.db")):
+        assert periods.travel_start("2026-09-01") is None
+
+
+def test_prompt_uses_the_period_start_and_falls_back_to_trip_start(db, tmp_path):
+    from datetime import date
+    from api import prompt_handling as ph
+    data = {"meta": {"trip_start": "2026-06-12", "base_city": "L", "base_country": "UK"}, "legs": []}
+    assert "Trip started: 2026-06-11." in ph._render(data, date(2026, 9, 1))          # the period wins over the file
+    with patch.object(settings, "db_path", str(tmp_path / "nope.db")):
+        assert "Trip started: 2026-06-12." in ph._render(data, date(2026, 9, 1))      # unreadable: the file
+        assert "Trip started" not in ph._render({"meta": {}, "legs": []}, date(2026, 9, 1))

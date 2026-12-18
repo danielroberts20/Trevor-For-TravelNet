@@ -24,20 +24,38 @@ def load_periods() -> list[dict]:
         conn = open_readonly()
         try:
             rows = conn.execute(
-                "SELECT start_date, end_date, journal_retro_days FROM periods ORDER BY start_date"
+                "SELECT start_date, end_date, journal_retro_days, kind FROM periods ORDER BY start_date"
             ).fetchall()
         finally:
             conn.close()
     except sqlite3.Error as e:
         logger.warning("Could not read the periods table (%s); using defaults", e)
         return []
-    return [{"start_date": r[0], "end_date": r[1], "journal_retro_days": r[2]} for r in rows]
+    return [{"start_date": r[0], "end_date": r[1], "journal_retro_days": r[2], "kind": r[3]} for r in rows]
 
 
 def first_period_start(periods: Optional[list[dict]] = None) -> Optional[str]:
     """ISO date the record begins, or None when no period can be read."""
     periods = load_periods() if periods is None else periods
     return periods[0]["start_date"] if periods else None
+
+
+def travel_start(today: Optional[str] = None, periods: Optional[list[dict]] = None) -> Optional[str]:
+    """Start of the travel period we are in; before the first one starts, the upcoming one; after the last, that one.
+
+    The departure date the system prompt shows. None when no travel period can be read (the caller falls back to
+    travel.yml's `meta.trip_start`).
+    """
+    from datetime import date
+    today = today or date.today().isoformat()
+    travel = [p for p in (load_periods() if periods is None else periods) if p.get("kind") == "travel"]
+    if not travel:
+        return None
+    inside = [p for p in travel if p["start_date"] <= today and (p["end_date"] is None or today <= p["end_date"])]
+    if inside:
+        return inside[-1]["start_date"]
+    upcoming = [p for p in travel if p["start_date"] > today]
+    return (upcoming[0] if upcoming else travel[-1])["start_date"]
 
 
 def retro_days_for(day: Optional[str], periods: Optional[list[dict]] = None) -> int:

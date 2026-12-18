@@ -6,6 +6,7 @@ from typing import Optional
 import yaml
 
 from config import settings
+from retrieval.periods import travel_start
 
 _parsed: Optional[dict] = None
 
@@ -57,8 +58,9 @@ def _render(data: dict, today: date) -> str:
     lines = [f"Trip status: {status}"]
     lines.append(f"Base: {meta.get('base_city')}, {meta.get('base_country')}.")
 
-    if trip_start_raw := meta.get("trip_start"):
-        trip_start = date.fromisoformat(trip_start_raw)
+    # The period owns the departure date; travel.yml's meta.trip_start is the fallback when the table cannot be read.
+    if trip_start_raw := (travel_start(today.isoformat()) or meta.get("trip_start")):
+        trip_start = date.fromisoformat(str(trip_start_raw))
         if status == "pre_departure":
             lines.append(f"Departure: {trip_start} ({(trip_start - today).days} days away).")
         else:
