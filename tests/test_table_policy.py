@@ -153,7 +153,7 @@ def test_comments_come_through_the_view_only_when_shared_and_never_for_hidden_ph
 
 
 # Feature correlations (TravelNet ml_runs / ml_daily_features / ml_feature_correlations): readable by decision.
-ML_TABLES = ("ml_runs", "ml_daily_features", "ml_feature_correlations")
+ML_TABLES = ("ml_runs", "ml_daily_features", "ml_feature_correlations", "ml_baselines")
 
 
 def test_feature_correlation_tables_are_a_deliberate_readable_set():
@@ -170,6 +170,8 @@ def ml_db(db):
         CREATE TABLE ml_daily_features (run_id INTEGER, date TEXT, feature TEXT, value REAL, baseline REAL);
         CREATE TABLE ml_feature_correlations (run_id INTEGER, view TEXT, lag INTEGER, feature_x TEXT,
                                               feature_y TEXT, n INTEGER, spearman_rho REAL);
+        CREATE TABLE ml_baselines (scope TEXT, scope_key TEXT, feature TEXT, median REAL, spread REAL, n INTEGER);
+        INSERT INTO ml_baselines VALUES ('country', 'nz', 'steps', 9000, 1500, 12);
         INSERT INTO ml_runs VALUES (1, 'feature_correlations', 'success');
         INSERT INTO ml_daily_features VALUES (1, '2026-09-01', 'steps', 8000, 7500);
         INSERT INTO ml_feature_correlations VALUES (1, 'day_to_day', 0, 'avg_hrv_ms', 'sleep_hours', 120, 0.33);
