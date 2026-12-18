@@ -27,3 +27,16 @@ def get_provider():
             return AnthropicProvider()
         case _:
             raise ValueError(f"Unknown LLM_PROVIDER: {settings.llm_provider!r}")
+
+
+def anthropic_available() -> bool:
+    """A real API key is configured (empty and placeholder values do not count)."""
+    return settings.anthropic_api_key.startswith("sk-ant-")
+
+
+def get_provider_for(data_class: str = "personal"):
+    """The provider for one task. Personal data always goes to the default provider (OpenAI in production). Only
+    non-personal work (docs, operations triage) may use Anthropic, and only when an API key is configured."""
+    if data_class == "non_personal" and anthropic_available():
+        return AnthropicProvider()
+    return get_provider()

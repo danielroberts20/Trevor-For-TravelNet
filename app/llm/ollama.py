@@ -46,7 +46,8 @@ class OllamaProvider(BaseLLMProvider):
                    tools=None, 
                    temperature=0.7,
                    model=None,
-                   reasoning_effort=None) -> dict:    # model override unsupported: the PC serves one model
+                   reasoning_effort=None,
+                   data_class="personal") -> dict:    # model override unsupported: the PC serves one model
         self._ensure_pc_online()
         async with httpx.AsyncClient(timeout=TIMEOUT) as client:
             r = await client.post(

@@ -20,6 +20,17 @@ from llm.base import BaseLLMProvider
 from config import settings
 
 
+def _text(v) -> str:
+    return v if isinstance(v, str) else ""
+
+
+def _usage(response) -> dict:
+    """Token counts for the cost ledger; zeros when the response carries none."""
+    u = getattr(response, "usage", None)
+    i, o = getattr(u, "prompt_tokens", 0), getattr(u, "completion_tokens", 0)
+    return {"input_tokens": i if isinstance(i, int) else 0, "output_tokens": o if isinstance(o, int) else 0}
+
+
 class OpenAIProvider(BaseLLMProvider):
 
     def _client(self) -> openai_lib.AsyncOpenAI:
@@ -32,6 +43,7 @@ class OpenAIProvider(BaseLLMProvider):
         temperature: float = 0.7,
         model: str | None = None,
         reasoning_effort: str | None = None,
+        data_class: str = "personal",
     ) -> dict:
         kwargs = {
             "model": model or settings.openai_model,
@@ -73,6 +85,8 @@ class OpenAIProvider(BaseLLMProvider):
             "tool_calls": tool_calls,
             "finish_reason": choice.finish_reason,
             "assistant_message": message.model_dump(),
+            "model": _text(getattr(response, "model", None)),
+            "usage": _usage(response),
         }
 
     async def embed(self, text: str) -> list[float]:
