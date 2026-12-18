@@ -11,6 +11,7 @@ Order of events (each step can end the run):
      insight for this subject marked paused, or nothing yet.                       -> status "paused"
   3. Pick the vendor: personal data goes to the default provider (OpenAI); only "non_personal" work may use Anthropic.
   4. Call the model, record tokens and cost in the ledger, store the insight with its provenance.   -> status "ok"
+     (an optional validate(content) check can reject the answer: it is paid for and ledgered, not stored  -> "invalid")
 """
 from __future__ import annotations
 
@@ -28,7 +29,8 @@ def input_hash(feature: str, messages: list[dict], data_class: str, model: str |
 
 async def generate(feature: str, subject: str, messages: list[dict], *, data_class: str = "personal",
                    evidence: list | None = None, prompt_hash: str = "", temperature: float = 0.3,
-                   model: str | None = None, provider=None, gate_check=gate.check, path: str | None = None) -> dict:
+                   model: str | None = None, provider=None, gate_check=gate.check, path: str | None = None,
+                   validate=None) -> dict:
     h = input_hash(feature, messages, data_class, model)
     hit = store.cached_by_input(feature, h, path)
     if hit:
@@ -44,6 +46,15 @@ async def generate(feature: str, subject: str, messages: list[dict], *, data_cla
     if name == "anthropic":
         kwargs["data_class"] = data_class
     result = await prov.chat(messages, **kwargs)
+
+    if validate is not None:
+        problems = validate(result.get("content", ""))
+        if problems:                    # the call was paid for, so it is recorded, but nothing is stored or shown
+            usage = result.get("usage") or {}
+            ledger.record_call(feature, name, result.get("model") or model or "", int(usage.get("input_tokens", 0)),
+                               int(usage.get("output_tokens", 0)), background=True,
+                               personal=(data_class != "non_personal"), path=path)
+            return {"status": "invalid", "problems": problems, "insight": None}
 
     usage = result.get("usage") or {}
     used_model = result.get("model") or model or ""
