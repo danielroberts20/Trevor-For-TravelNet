@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     # database it must stay False: `immutable` makes SQLite ignore the -wal file, so recent writes are invisible.
     db_immutable: bool = Field(default=False, alias="DB_IMMUTABLE")
     chroma_path: str = Field(alias="CHROMA_PATH")
+    # Trevor's own writable database (insights and the cost ledger). Separate from travel.db, which stays read-only here.
+    state_path: str = Field(default="/state/trevor.db", alias="STATE_PATH")
 
     # Model for the journal interview and drafts only (empty = use the provider's default model).
     # A larger model than the everyday chat one: interviews need multi-step lookups.
