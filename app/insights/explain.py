@@ -1,0 +1,92 @@
+"""
+insights/explain.py
+~~~~~~~~~~~~~~~~~~~
+Short, evidence-bound explanations for the other P1 features, all built the same way as the daily brief: TravelNet sends
+FACTS, the model (no tools, no database) narrates, every number it writes must be in the facts (one retry, then nothing
+is stored), and the result is stored in Trevor's own insights table.
+
+  anomaly  "Why was this flagged?"  an ML anomaly row plus nearby days for comparison
+  explain  "Explain this"           the figures behind one Dashboard card
+  triage   "What failed?"           a failed flow run: its name, error tail, recent run history
+
+These prompts are theirs alone; Trevor's chat prompt.py is not touched. Explanations describe and suggest where to look:
+they never state a cause as certain when the facts do not show one, and never advise on health.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+
+from insights import runner
+from insights.briefs import unsupported_numbers
+
+FEATURES = ("anomaly", "explain", "triage")
+
+_COMMON = """You are given FACTS as JSON. Use only those facts.
+Rules:
+- Plain, calm and specific. No greetings, no emojis. Describe; never diagnose health or give medical advice.
+- Never state a number, date, place or name that is not in FACTS. Do not round differently from FACTS.
+- If the facts do not show a cause, say that plainly and say what would help to check. Do not guess.
+Reply with JSON only: {"summary": "<one or two sentences>", "reasons": [{"text": "<one sentence>", "fact": "<the FACTS key it rests on>"}], "uncertainty": "<one sentence, or empty>"}
+At most 4 reasons."""
+
+SYSTEMS = {
+    "anomaly": "You explain, for the owner of a personal trip-tracking system, why one day or event was flagged as unusual. "
+               "FACTS holds the flagged item and ordinary days around it for comparison. Say what is different and by how much.\n" + _COMMON,
+    "explain": "You explain one figure or card from the owner's trip-tracking dashboard: what it shows, how it compares with the "
+               "other values in FACTS, and what stands out. Keep it to what the facts show.\n" + _COMMON,
+    "triage": "You triage one failed background job in the owner's trip-tracking system for the owner. FACTS holds the job's "
+              "name, the error text and recent runs. Say what failed, whether it looks one-off or repeating from the run history, "
+              "and one concrete next thing to check. Never suggest deleting data or restarting services as a first step.\n" + _COMMON,
+}
+
+_FENCE = re.compile(r"\{.*\}", re.S)
+
+
+def parse_explanation(raw: str) -> dict | None:
+    m = _FENCE.search(raw or "")
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+    except ValueError:
+        return None
+    if not isinstance(d, dict) or not isinstance(d.get("summary"), str) or not d["summary"].strip():
+        return None
+    reasons = [r for r in d.get("reasons") or [] if isinstance(r, dict) and isinstance(r.get("text"), str)][:4]
+    return {"summary": d["summary"].strip(),
+            "reasons": [{"text": r["text"].strip(), "fact": str(r.get("fact", ""))} for r in reasons],
+            "uncertainty": str(d.get("uncertainty") or "").strip()}
+
+
+def _texts(e: dict) -> list[str]:
+    return [e["summary"], e["uncertainty"]] + [r["text"] for r in e["reasons"]]
+
+
+def prompt_hash(feature: str) -> str:
+    return hashlib.sha256(SYSTEMS[feature].encode()).hexdigest()[:12]
+
+
+def _validate(facts):
+    def check(content: str) -> list[str]:
+        e = parse_explanation(content)
+        return ["not valid JSON"] if e is None else unsupported_numbers(_texts(e), facts)
+    return check
+
+
+async def make_explanation(feature: str, subject: str, facts: dict, **kw) -> dict:
+    if feature not in FEATURES:
+        raise ValueError(f"unknown feature {feature!r}")
+    messages = [{"role": "system", "content": SYSTEMS[feature]},
+                {"role": "user", "content": "FACTS:\n" + json.dumps(facts, sort_keys=True)}]
+    last_bad: list[str] = []
+    for _ in range(2):
+        msgs = messages if not last_bad else messages + [{"role": "user", "content":
+            f"Your previous answer used numbers that are not in FACTS: {', '.join(last_bad)}. Rewrite it using only numbers from FACTS."}]
+        out = await runner.generate(feature, subject, msgs, data_class="personal", evidence=sorted(facts.keys()),
+                                    prompt_hash=prompt_hash(feature), temperature=0.2, validate=_validate(facts), **kw)
+        if out["status"] != "invalid":
+            return out
+        last_bad = out["problems"]
+    return {"status": "unverified", "problems": last_bad, "insight": None}
