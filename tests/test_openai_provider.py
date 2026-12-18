@@ -247,6 +247,17 @@ class TestOpenAIChatToolChoice:
         assert kwargs.get("tool_choice") == "auto"
 
     @pytest.mark.asyncio
+    async def test_chat_never_asks_openai_to_store_the_conversation(self):
+        mock_client, mock_create = _make_provider_with_response(_make_stop_response())
+
+        with patch("llm.openai.openai_lib.AsyncOpenAI", return_value=mock_client):
+            provider = OpenAIProvider()
+            await provider.chat([{"role": "user", "content": "Hi"}])
+
+        _, kwargs = mock_create.call_args
+        assert kwargs.get("store") is False
+
+    @pytest.mark.asyncio
     async def test_chat_tool_choice_absent_when_no_tools(self):
         mock_client, mock_create = _make_provider_with_response(_make_stop_response())
 

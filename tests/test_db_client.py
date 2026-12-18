@@ -13,7 +13,15 @@ import sqlite3
 import pytest
 from unittest.mock import patch, MagicMock
 
+from retrieval import db_client
 from retrieval.db_client import get_schema
+
+
+@pytest.fixture(autouse=True)
+def _generic_test_tables_are_readable():
+    """These tests use made-up tables; the real guard is an allow-list (see test_table_policy.py)."""
+    with patch.object(db_client, "READABLE_TABLES", db_client.READABLE_TABLES | {"journeys", "waypoints"}):
+        yield
 
 
 # ---------------------------------------------------------------------------

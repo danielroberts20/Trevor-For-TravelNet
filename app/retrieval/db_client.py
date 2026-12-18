@@ -13,6 +13,7 @@ TravelNet's FastAPI ingest service, which is write-facing and not designed
 as a query API. This also means Trevor can run independently of TravelNet.
 """
 
+import re
 import sqlite3
 import sqlparse
 import logging
@@ -53,6 +54,34 @@ DENIED_TABLES = frozenset({
 })
 
 
+# The model may read ONLY these tables and views (allow-list, 2026-12-18). Anything not listed, including a table
+# TravelNet creates tomorrow, is refused until it is added here on purpose. This replaces the old deny-list default
+# ("readable unless refused"), which depended on deploying Trevor before TravelNet created a private table.
+# Views are listed too; their base tables must also be listed (SQLite checks both).
+READABLE_TABLES = frozenset({
+    # location and places
+    "location_overland", "location_overland_cleaned", "location_shortcuts", "location_unified", "location_unified_clean",
+    "location_track", "location_track_smoothed", "location_noise", "known_places", "places", "place_visits", "place_visits_cleaned",
+    "sub_places", "sub_place_types", "visit_sub_places", "country_transitions", "transition_timezone", "periods",
+    "flights", "cellular_state",
+    # health, mood, daily
+    "health_heart_rate", "health_quantity", "health_sleep", "workouts", "workout_route", "state_of_mind",
+    "mood_labels", "mood_associations", "daily_summary", "daily_summary_complete", "power_daily", "gap_annotations",
+    # journal, photos (base tables are reachable only through photos_visible: see PHOTO_BASE_TABLES)
+    "journal_entries", PHOTOS_VIEW,
+    # money and context
+    "transactions", "fx_rates", "cost_of_living", "weather_daily", "weather_hourly", "place_weather",
+    # derived ML outputs
+    "ml_anomalies", "ml_causal_graph", "ml_destination_profiles", "ml_location_clusters",
+    "ml_location_cluster_members", "ml_location_segments", "ml_segments",
+}) | READABLE_ML_TABLES
+
+# Columns the model never needs and that hold other people's details: the raw bank row (card holder name, card last
+# four, payee account number, attachment) and the geocoder's raw JSON. A read of one returns NULL (SQLITE_IGNORE)
+# instead of failing, so `SELECT *` keeps working. The normalised columns carry everything Trevor needs.
+DENIED_COLUMNS = frozenset({("transactions", "raw"), ("places", "raw_json")})
+
+
 def _authorizer(action, arg1, arg2, dbname, source):
     if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE):
         return sqlite3.SQLITE_OK
@@ -63,8 +92,16 @@ def _authorizer(action, arg1, arg2, dbname, source):
         # SQLite also reports a column-less read when it merely scans a table (count(*), SELECT 1, and the scan behind a
         # view). No column value is read, so the only thing it can reveal is a row count; every real column
         # (including rowid) is reported separately and checked below.
-        if table in PHOTO_BASE_TABLES and arg2 and (source or "").lower() != PHOTOS_VIEW:
-            return sqlite3.SQLITE_DENY
+        if table in PHOTO_BASE_TABLES:
+            if arg2 and (source or "").lower() != PHOTOS_VIEW:
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+        if table.startswith("sqlite_"):          # the schema tables (sqlite_master): the model is shown the schema
+            return sqlite3.SQLITE_OK
+        if table not in READABLE_TABLES:
+            return sqlite3.SQLITE_DENY           # allow-list: unknown or new tables are refused by default
+        if arg2 and (table, arg2.lower()) in DENIED_COLUMNS:
+            return sqlite3.SQLITE_IGNORE         # reads as NULL
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY       # nothing but reads: no writes, PRAGMA, ATTACH, ...
 
@@ -146,6 +183,19 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
     finally:
         conn.close()
 
+def _hide_denied_columns(table: str, sql: str) -> str:
+    """Drop the definition lines of columns the model may not read, so it is not shown (or tempted by) them."""
+    cols = {c for t, c in DENIED_COLUMNS if t == (table or "").lower()}
+    if not cols:
+        return sql
+    keep = [ln for ln in sql.split("\n")
+            if not (ln.strip().strip('"`[').split(" ")[0].rstrip('"`],').lower() in cols)]
+    sql = "\n".join(keep)
+    for col in cols:      # a one-line CREATE TABLE: drop ", col TYPE ..." up to the next comma or the closing bracket
+        sql = re.sub(rf'\s*,\s*["`\[]?{re.escape(col)}["`\]]?\s+\w+[^,)]*', "", sql, flags=re.IGNORECASE)
+    return sql
+
+
 def get_schema() -> str:
     try:
         result = query(
@@ -156,10 +206,10 @@ def get_schema() -> str:
         sql_idx = columns.index("sql")
 
         schema = "\n\n".join(
-            f"-- {row[name_idx]}\n{row[sql_idx]}"
+            f"-- {row[name_idx]}\n{_hide_denied_columns(row[name_idx], row[sql_idx])}"
             for row in result["rows"]
             if row[sql_idx] and not row[name_idx].startswith("sqlite_")
-            and row[name_idx].lower() not in DENIED_TABLES | PHOTO_BASE_TABLES   # the model must not be shown what it cannot read
+            and row[name_idx].lower() in READABLE_TABLES   # the model must not be shown what it cannot read
         )
         logger.info(f"Schema loaded: {len(result['rows'])} tables")
         return schema

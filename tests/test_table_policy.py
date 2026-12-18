@@ -244,3 +244,102 @@ def test_create_figure_reads_through_the_same_authorizer(db):
         out = create_figure.run("bar", sql, "id", "n", "t")
         assert "figure" not in out and "not available" in out["error"], sql
     assert "figure" in create_figure.run("bar", "SELECT photo_id, 1 AS n FROM photos_visible", "photo_id", "n", "t")
+
+
+# --- allow-list and column denies (2026-12-18, privacy audit) -------------------------------------------------------
+
+def test_allow_list_is_disjoint_from_the_deny_sets():
+    assert db_client.READABLE_TABLES.isdisjoint(db_client.DENIED_TABLES)
+    assert db_client.READABLE_TABLES.isdisjoint(db_client.PHOTO_BASE_TABLES)
+    assert "photos_visible" in db_client.READABLE_TABLES and "transactions" in db_client.READABLE_TABLES
+
+
+@pytest.fixture
+def new_table_db(db):
+    c = sqlite3.connect(db)
+    c.executescript("""
+        CREATE TABLE brand_new_private (id INTEGER, secret TEXT);
+        INSERT INTO brand_new_private VALUES (1, 'NEW-TABLE-SECRET');
+        CREATE VIEW leaky AS SELECT secret FROM brand_new_private;
+    """)
+    c.commit()
+    c.close()
+    return db
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM brand_new_private",
+    "SELECT count(*) FROM brand_new_private",
+    "SELECT secret FROM leaky",
+    "SELECT (SELECT secret FROM brand_new_private)",
+    "WITH x AS (SELECT * FROM brand_new_private) SELECT * FROM x",
+    "SELECT t.id FROM transactions t JOIN brand_new_private b ON b.id = t.id",
+])
+def test_a_table_that_is_not_on_the_allow_list_is_refused_by_default(new_table_db, sql):
+    out = db_client.query(sql)
+    assert out["rows"] == [] and "not available" in out["error"], sql
+
+
+def test_a_new_table_is_not_shown_in_the_schema(new_table_db):
+    schema = db_client.get_schema()
+    assert "brand_new_private" not in schema and "leaky" not in schema and "-- transactions" in schema
+
+
+def test_schema_tables_stay_readable_for_the_schema_listing(db):
+    out = db_client.query("SELECT name FROM sqlite_master WHERE type = 'table' LIMIT 3")
+    assert "error" not in out and out["rows"]
+
+
+@pytest.fixture
+def raw_db(db):
+    c = sqlite3.connect(db)
+    c.executescript("""
+        DROP TABLE transactions;
+        CREATE TABLE transactions (
+            id INTEGER PRIMARY KEY,
+            amount REAL,
+            description TEXT,
+            raw TEXT
+        );
+        INSERT INTO transactions VALUES (1, -5.5, 'coffee', '{"Card Holder Full Name": "RAW-NAME", "Payee Account Number": "RAW-ACCT"}');
+        CREATE TABLE places (id INTEGER PRIMARY KEY, city TEXT, raw_json TEXT);
+        INSERT INTO places VALUES (1, 'Melbourne', '{"RAW-GEOCODE": 1}');
+    """)
+    c.commit()
+    c.close()
+    return db
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT raw FROM transactions",
+    "SELECT * FROM transactions",
+    "SELECT t.raw FROM transactions AS t",
+    "SELECT RAW FROM TRANSACTIONS",
+    "SELECT raw_json FROM places",
+    "SELECT * FROM places",
+    "WITH x AS (SELECT * FROM transactions) SELECT * FROM x",
+])
+def test_raw_columns_read_as_null_and_never_leak(raw_db, sql):
+    out = db_client.query(sql)
+    assert "error" not in out, out
+    flat = str(out)
+    assert "RAW-NAME" not in flat and "RAW-ACCT" not in flat and "RAW-GEOCODE" not in flat
+
+
+def test_raw_cannot_be_used_to_probe_values(raw_db):
+    out = db_client.query("SELECT count(*) FROM transactions WHERE raw LIKE '%RAW-NAME%'")
+    assert out["rows"] == [[0]]
+
+
+def test_the_other_columns_still_work_with_select_star(raw_db):
+    out = db_client.query("SELECT id, amount, description FROM transactions")
+    assert out["rows"] == [[1, -5.5, "coffee"]]
+    out = db_client.query("SELECT * FROM transactions")
+    assert out["rows"][0][:3] == [1, -5.5, "coffee"]
+
+
+def test_denied_columns_are_not_shown_to_the_model(raw_db):
+    schema = db_client.get_schema()
+    block = schema.split("-- transactions")[1].split("\n\n")[0]
+    assert "description" in block and "raw" not in block.replace("description", "")
+    assert "raw_json" not in schema
