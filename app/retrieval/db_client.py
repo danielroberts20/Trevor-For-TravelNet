@@ -42,7 +42,7 @@ _PROGRESS_EVERY = 10_000  # SQLite virtual-machine steps between deadline checks
 # ---------------------------------------------------------------------------------------------------------------
 PHOTOS_VIEW = "photos_visible"
 PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files", "photo_comments", "photo_descriptions"})
-READABLE_ML_TABLES = frozenset({"ml_runs", "ml_daily_features", "ml_feature_correlations"})
+READABLE_ML_TABLES = frozenset({"ml_runs", "ml_daily_features", "ml_feature_correlations", "ml_baselines"})
 DENIED_TABLES = frozenset({
     "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
     "watchdog_heartbeat", "health_gap_events", "journal_draft_edits", "ml_day_embeddings",
