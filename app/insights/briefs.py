@@ -26,11 +26,11 @@ You are given FACTS as JSON. Use only those facts.
 Rules:
 - Plain, calm, specific. No greetings, no emojis, no advice about health: describe, never diagnose.
 - Never state a number, date or place that is not in FACTS. Do not round differently from FACTS.
-- The headline summarises the whole day in one sentence; it must not repeat an item word for word.
+- Keep it SHORT. The headline is one sentence of at most 14 words that summarises the whole day. At most 4 items, each at most 12 words, one fact each. Never repeat the headline in an item.
 - If something in "needs_you" is non-zero or any system source is late, say so first. If everything is fine, say that in one line.
 - Mention at most one highlight from "day" that is notably different from "vs_14d_avg", only if the difference is real.
 Reply with JSON only: {"headline": "<one sentence>", "items": [{"text": "<one sentence>", "fact": "<the FACTS key it rests on, such as day.steps>"}], "highlight": "<one sentence or empty>"}
-At most 5 items."""
+At most 4 items."""
 
 _NUM = re.compile(r"\d[\d,]*\.?\d*")
 
