@@ -32,7 +32,11 @@ How to decide:
 - Use categories and places to read cryptic strings: an abbreviation in a vending or canteen category is probably a vending machine;
   a place name in the text that matches the places is just the location. You may add a plain descriptor the category supports
   ("Vending Machine", "Laundromat") only when the text itself has a matching word.
-- Use normal capitalisation. 1 to 4 words. Never invent a business that is not in the raw text.
+- Shops and food chains with many branches (supermarkets, fast food, cafes, chemists): add the suburb or town from places so each
+  branch stays distinguishable: "Coles St Kilda", "KFC St Kilda", "McDonald's St Kilda". Use the place the card was mostly used at.
+  Do not add a place to a venue whose name already includes it, or to online services, ride-share, delivery apps or transfers.
+- Use the everyday name locals use: Woolworths is "Woolies" ("Woolies St Kilda").
+- Use normal capitalisation. 1 to 4 words, plus the place where it applies. Never invent a business that is not in the raw text.
 - If you are not reasonably sure, answer null.
 Reply with JSON only: {"friendly_name": "<name or null>", "confidence": "high" | "medium" | "low", "why": "<one short sentence naming the evidence, such as the category>"}"""
 
@@ -60,17 +64,42 @@ def parse_name(raw: str) -> dict | None:
             "confidence": conf if conf in ("high", "medium", "low") else "medium", "why": str(d.get("why") or "").strip()[:200]}
 
 
-def plausible(name: str | None, raw_text: str) -> bool:
+# Everyday short names that are not substrings of the official name.
+ALIASES = {"woolies": "woolworths", "maccas": "mcdonalds", "macdonalds": "mcdonalds"}
+_PERSON_TRANSFER = re.compile(r"^\s*(transfer|payment)\s+(to|from)\b", re.I)
+
+
+def excluded(raw_text: str, facts: dict) -> bool:
+    """Person transfers and reimbursements are never named: a name for a person is not a merchant name."""
+    if _PERSON_TRANSFER.match(raw_text or ""):
+        return True
+    return any("reimburs" in str(c.get("sub_category", "")).lower() for c in facts.get("categories") or [])
+
+
+def plausible(name: str | None, raw_text: str, ignore_words: frozenset = frozenset()) -> bool:
+    """The name must share a word of 3+ letters with the raw text. Words that are only the location (ignore_words, from the
+    places the card was used) do not count, so adding a suburb cannot make an invented brand look plausible."""
     if not name or len(name) > 60 or "http" in name.lower() or "@" in name:
         return False
     if not re.search(r"[A-Za-z]", name):
         return False
     squashed = re.sub(r"[^a-z]", "", raw_text.lower())
-    return any(w in squashed for w in _WORD.findall(name.lower()))
+    words = [ALIASES.get(w, w) for w in _WORD.findall(name.lower()) if w not in ignore_words]
+    return any(w in squashed for w in words)
+
+
+def _place_words(facts: dict) -> frozenset:
+    out = set()
+    for p in facts.get("places") or []:
+        out.update(_WORD.findall(str(p.get("place", "")).lower()))
+    return frozenset(out)
 
 
 async def propose_name(raw_text: str, facts: dict, **kw) -> dict:
     """{"status": ..., "proposal": {"friendly_name", "why"} | None}. A null or implausible answer is no proposal."""
+    if excluded(raw_text, facts):
+        return {"status": "excluded", "proposal": None}
+    ignore = _place_words(facts)
     messages = [{"role": "system", "content": SYSTEM},
                 {"role": "user", "content": "FACTS:\n" + json.dumps({"raw_text": raw_text, **facts}, sort_keys=True)}]
     problems: list[str] = []
@@ -79,7 +108,7 @@ async def propose_name(raw_text: str, facts: dict, **kw) -> dict:
         p = parse_name(content)
         if p is None:
             return ["not valid JSON"]
-        if p["friendly_name"] and not plausible(p["friendly_name"], raw_text):
+        if p["friendly_name"] and not plausible(p["friendly_name"], raw_text, ignore):
             problems.append(p["friendly_name"])
             return ["name does not come from the text"]
         return []

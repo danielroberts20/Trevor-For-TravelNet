@@ -104,3 +104,20 @@ def test_low_confidence_is_no_proposal_and_context_reaches_the_prompt(gen):
 def test_prompt_asks_for_context_not_just_the_first_word():
     for needle in ("categories", "places", "style_examples", "not just its first word", "confidence"):
         assert needle in names.SYSTEM
+
+
+def test_person_transfers_and_reimbursements_are_excluded():
+    assert names.excluded("Transfer to MORGAN DAVID MEDDOWS", {})
+    assert names.excluded("Payment from J SMITH", {})
+    assert names.excluded("X", {"categories": [{"sub_category": "Reimbursement Given"}]})
+    assert not names.excluded("Revolut**1270* London", {"categories": [{"sub_category": "Internal Transfer"}]})
+    out = run(names.propose_name("Transfer to MORGAN DAVID MEDDOWS", {}))
+    assert out == {"status": "excluded", "proposal": None}
+
+
+def test_locals_names_and_place_words_do_not_fool_the_check():
+    place = frozenset({"kilda"})
+    assert names.plausible("Woolies St Kilda", "WOOLWORTHS 3138 ST KILDA VI AUS", place)
+    assert names.plausible("Coles St Kilda", "COLES 0668 ST KILDA AU", place)
+    # an invented brand is not rescued by the suburb it was used in
+    assert not names.plausible("Starbucks St Kilda", "COLES 0668 ST KILDA AU", place)
