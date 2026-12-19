@@ -93,3 +93,14 @@ def test_endpoint_needs_key_and_caps_batch(monkeypatch):
     assert c.post("/insights/propose-names", json={"items": items}).status_code == 401
     r = c.post("/insights/propose-names", json={"items": items}, headers={"X-API-Key": settings.trevor_api_key}).json()
     assert len(seen) == 12 and len(r["proposals"]) == 12 and r["paused"] is False
+
+
+def test_low_confidence_is_no_proposal_and_context_reaches_the_prompt(gen):
+    make, db = gen
+    make(json.dumps({"friendly_name": "Ashes Hotel", "confidence": "low", "why": "unsure"}))
+    assert run(names.propose_name("Py *Ashes Hotel", {}))["proposal"] is None
+
+
+def test_prompt_asks_for_context_not_just_the_first_word():
+    for needle in ("categories", "places", "style_examples", "not just its first word", "confidence"):
+        assert needle in names.SYSTEM

@@ -110,10 +110,14 @@ class NameItem(BaseModel):
     currency: str = ""
     count: int = 0
     usual_amount: float | None = None
+    categories: list[dict] = []
+    places: list[dict] = []
+    amounts: dict = {}
 
 
 class NameRequest(BaseModel):
     items: list[NameItem]
+    style_examples: list[str] = []
 
 
 @router.post("/propose-names")
@@ -125,7 +129,9 @@ async def propose_names(req: NameRequest, x_api_key: str = Header(default="")):
     results: dict = {}
     paused = None
     for it in req.items[:12]:
-        out = await names.propose_name(it.raw_text[:200], {"currency": it.currency, "count": it.count, "usual_amount": it.usual_amount})
+        out = await names.propose_name(it.raw_text[:200], {
+            "currency": it.currency, "count": it.count, "usual_amount": it.usual_amount, "categories": it.categories[:4],
+            "places": it.places[:4], "amounts": it.amounts, "style_examples": [e[:60] for e in req.style_examples[:12]]})
         if out["status"] == "paused":
             paused = out.get("reason")
             break
