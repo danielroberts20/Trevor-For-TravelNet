@@ -73,7 +73,7 @@ def test_two_bad_attempts_store_nothing(patched):
 
 def test_unknown_feature_is_rejected():
     with pytest.raises(ValueError):
-        run(explain.make_explanation("finance", "s", FACTS))
+        run(explain.make_explanation("nonsense", "s", FACTS))
 
 
 def test_endpoints_auth_and_feature_validation(tmp_path, monkeypatch):
@@ -91,7 +91,7 @@ def test_endpoints_auth_and_feature_validation(tmp_path, monkeypatch):
     app = FastAPI(); app.include_router(router, prefix="/insights")
     c = TestClient(app); h = {"X-API-Key": settings.trevor_api_key}
     assert c.post("/insights/explain", json={"feature": "explain", "subject": "s", "facts": {}}).status_code == 401
-    assert c.post("/insights/explain", json={"feature": "finance", "subject": "s", "facts": {}}, headers=h).status_code == 400
+    assert c.post("/insights/explain", json={"feature": "nonsense", "subject": "s", "facts": {}}, headers=h).status_code == 400
     with patch("api.insights.gate.check", allowed):
         r = c.get("/insights/explain/latest", params={"feature": "explain", "subject": "card:x"}, headers=h).json()
     assert r["paused"] is False and r["insight"]["explanation"]["summary"].startswith("Spend was")
@@ -115,3 +115,23 @@ def test_recent_lists_newest_first(tmp_path, monkeypatch):
     with patch("api.insights.gate.check", allowed):
         r = TestClient(app).get("/insights/explain/recent", params={"feature": "triage"}, headers={"X-API-Key": settings.trevor_api_key}).json()
     assert [i["subject"] for i in r["items"]] == ["run:2", "run:1"]
+
+
+def test_recent_can_filter_by_subject_prefix(tmp_path, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from api.insights import router
+    from config import settings
+    db = str(tmp_path / "t.db")
+    store.put_insight("finance", "weekly:2026-11-30", reply("Story."), [], path=db)
+    store.put_insight("finance", "merchant:Coles", '{"friendly_name": "Coles"}', [], path=db)
+    monkeypatch.setattr(store, "connect", lambda path=None, _c=store.connect: _c(db))
+
+    async def allowed(feature):
+        return gate.Decision(True, "ok")
+
+    app = FastAPI(); app.include_router(router, prefix="/insights")
+    with patch("api.insights.gate.check", allowed):
+        r = TestClient(app).get("/insights/explain/recent", params={"feature": "finance", "subject_prefix": "weekly:", "hours": 720},
+                                headers={"X-API-Key": settings.trevor_api_key}).json()
+    assert [i["subject"] for i in r["items"]] == ["weekly:2026-11-30"]

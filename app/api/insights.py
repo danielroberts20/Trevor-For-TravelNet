@@ -90,7 +90,7 @@ async def latest_explanation(feature: str, subject: str, x_api_key: str = Header
 
 
 @router.get("/explain/recent")
-async def recent_explanations(feature: str, limit: int = 5, hours: int = 48, x_api_key: str = Header(default="")):
+async def recent_explanations(feature: str, limit: int = 5, hours: int = 48, subject_prefix: str = "", x_api_key: str = Header(default="")):
     """The newest stored explanations of one kind (the Overview shows recent failure triage this way)."""
     if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
@@ -99,7 +99,9 @@ async def recent_explanations(feature: str, limit: int = 5, hours: int = 48, x_a
     limit = max(1, min(limit, 20))
     with store.connect() as c:
         rows = c.execute("SELECT * FROM trevor_insights WHERE feature=? AND undone=0 AND created_at >= datetime('now', ?) "
-                         "ORDER BY id DESC LIMIT ?", (feature, f"-{max(1, min(hours, 720))} hours", limit)).fetchall()
+                         "AND subject LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?",
+                         (feature, f"-{max(1, min(hours, 720))} hours",
+                          subject_prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%", limit)).fetchall()
     d = await gate.check(feature)
     return {"paused": not d.allowed, "items": [_present_explanation(store._row(r)) for r in rows]}
 
