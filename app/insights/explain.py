@@ -21,7 +21,7 @@ import re
 from insights import runner
 from insights.briefs import unsupported_numbers
 
-FEATURES = ("anomaly", "explain", "triage")
+FEATURES = ("anomaly", "explain", "triage", "finance")
 
 _COMMON = """You are given FACTS as JSON. Use only those facts.
 Rules:
@@ -39,6 +39,10 @@ SYSTEMS = {
     "triage": "You triage one failed background job in the owner's trip-tracking system for the owner. FACTS holds the job's "
               "name, the error text and recent runs. Say what failed, whether it looks one-off or repeating from the run history, "
               "and one concrete next thing to check. Never suggest deleting data or restarting services as a first step.\n" + _COMMON,
+    "finance": "You write the owner's weekly spending story from FACTS: the latest seven days of spending that exist, against the average of "
+               "the four weeks before, by country and category, the biggest purchases, any unusual days, and (only if present) the "
+               "month pace. If data_age_days is more than 3, say first that the newest transaction data is that many days old. "
+               "State a pace only from month_pace.projected_month_gbp, as an estimate. Never advise what to spend or save.\n" + _COMMON,
 }
 
 _FENCE = re.compile(r"\{.*\}", re.S)
