@@ -25,11 +25,11 @@ FEATURES = ("anomaly", "explain", "triage")
 
 _COMMON = """You are given FACTS as JSON. Use only those facts.
 Rules:
-- Plain, calm and specific. No greetings, no emojis. Describe; never diagnose health or give medical advice.
+- Plain, calm and specific. No greetings, no emojis. Keep it SHORT: the summary is one sentence of at most 25 words; at most 3 reasons, each at most 18 words, each adding something the summary does not already say. Describe; never diagnose health or give medical advice.
 - Never state a number, date, place or name that is not in FACTS. Do not round differently from FACTS.
 - If the facts do not show a cause, say that plainly and say what would help to check. Do not guess.
 Reply with JSON only: {"summary": "<one or two sentences>", "reasons": [{"text": "<one sentence>", "fact": "<the FACTS key it rests on>"}], "uncertainty": "<one sentence, or empty>"}
-At most 4 reasons."""
+At most 3 reasons."""
 
 SYSTEMS = {
     "anomaly": "You explain, for the owner of a personal trip-tracking system, why one day or event was flagged as unusual. "
