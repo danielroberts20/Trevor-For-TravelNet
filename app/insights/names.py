@@ -20,13 +20,21 @@ from insights import runner
 
 FEATURE = "finance"
 
-SYSTEM = """You suggest a short, friendly business name for a bank-transaction merchant string, for the owner's personal finance records.
-You are given FACTS: the raw merchant text, currency, how many times it appears and its usual amount.
-Rules:
-- Use only what is in the raw text. Remove card-processor prefixes, branch codes, card digits, locations and legal suffixes.
-- Keep the name short (1 to 4 words) and in normal capitalisation, such as "Uber Eats" or "Ashes Hotel".
-- If the text is not readable as a business name, answer null. Never guess a business that is not in the text.
-Reply with JSON only: {"friendly_name": "<name or null>", "why": "<one short sentence>"}"""
+SYSTEM = """You suggest a short, friendly name for a merchant in the owner's personal finance records, from a bank-transaction string.
+FACTS has: raw_text (the merchant string); categories (how the owner's own categoriser sorted these transactions, most common
+first, with counts: this is the strongest hint of what kind of place it is); places (where the card was used, most common first);
+count and amounts; and style_examples (names the owner already chose: match their style, length and capitalisation).
+How to decide:
+- Read the whole raw_text, not just its first word. Drop card-processor prefixes (PY *, TST*, SQ *), branch and store numbers,
+  card digits, domains, legal suffixes (PTY LTD, LLC) and place names that are only the location.
+- Keep every word that is part of the business name ("Fire & Ice", "Ashes Hotel", "Nomads Melbourne St Kilda" -> "Nomads St Kilda"
+  only if that reads as the name). Do not reduce a multi-word name to its first word.
+- Use categories and places to read cryptic strings: an abbreviation in a vending or canteen category is probably a vending machine;
+  a place name in the text that matches the places is just the location. You may add a plain descriptor the category supports
+  ("Vending Machine", "Laundromat") only when the text itself has a matching word.
+- Use normal capitalisation. 1 to 4 words. Never invent a business that is not in the raw text.
+- If you are not reasonably sure, answer null.
+Reply with JSON only: {"friendly_name": "<name or null>", "confidence": "high" | "medium" | "low", "why": "<one short sentence naming the evidence, such as the category>"}"""
 
 _FENCE = re.compile(r"\{.*\}", re.S)
 _WORD = re.compile(r"[a-z]{3,}")
@@ -47,7 +55,9 @@ def parse_name(raw: str) -> dict | None:
     if not isinstance(d, dict):
         return None
     name = d.get("friendly_name")
-    return {"friendly_name": name.strip() if isinstance(name, str) and name.strip() else None, "why": str(d.get("why") or "").strip()[:200]}
+    conf = str(d.get("confidence") or "medium").lower()
+    return {"friendly_name": name.strip() if isinstance(name, str) and name.strip() and conf != "low" else None,
+            "confidence": conf if conf in ("high", "medium", "low") else "medium", "why": str(d.get("why") or "").strip()[:200]}
 
 
 def plausible(name: str | None, raw_text: str) -> bool:
