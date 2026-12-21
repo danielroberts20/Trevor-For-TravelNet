@@ -34,8 +34,12 @@ At most 3 reasons."""
 SYSTEMS = {
     "anomaly": "You explain, for the owner of a personal trip-tracking system, why one day or event was flagged as unusual. "
                "FACTS holds the flagged item and ordinary days around it for comparison. Say what is different and by how much.\n" + _COMMON,
-    "explain": "You explain one figure or card from the owner's trip-tracking dashboard: what it shows, how it compares with the "
-               "other values in FACTS, and what stands out. Keep it to what the facts show.\n" + _COMMON,
+    "explain": "You explain one card from the owner's trip-tracking dashboard. FACTS.lines are the figures the owner can "
+               "already see. FACTS.why, when present, holds the reasons behind the warning lines, worked out from their data, "
+               "and the owner is shown those sentences under your answer. So do not restate the figures or repeat those "
+               "sentences: in the summary, say the main reason behind the warnings and what to do first (the quickest useful "
+               "step, or that nothing is needed), and return an empty reasons list and an empty uncertainty. Without "
+               "FACTS.why, say only what stands out.\n" + _COMMON,
     "triage": "You triage one failed background job in the owner's trip-tracking system for the owner. FACTS holds the job's "
               "name, the error text and recent runs. Say what failed, whether it looks one-off or repeating from the run history, "
               "and one concrete next thing to check. Never suggest deleting data or restarting services as a first step.\n" + _COMMON,
