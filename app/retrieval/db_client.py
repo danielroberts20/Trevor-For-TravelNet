@@ -18,6 +18,9 @@ import sqlite3
 import sqlparse
 import logging
 import time
+import contextvars
+
+import audit
 from config import settings
 
 
@@ -42,6 +45,10 @@ _PROGRESS_EVERY = 10_000  # SQLite virtual-machine steps between deadline checks
 # ---------------------------------------------------------------------------------------------------------------
 PHOTOS_VIEW = "photos_visible"
 PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files", "photo_comments", "photo_descriptions"})
+JOURNAL_VIEW = "journal_visible"
+JOURNAL_BASE_TABLES = frozenset({"journal_entries"})     # the owner's "hide from Trevor" switch lives on the base table
+# Base tables the model may read only from inside their view (the view drops hidden rows and private columns).
+VIEW_ONLY_TABLES = {**{t: PHOTOS_VIEW for t in PHOTO_BASE_TABLES}, **{t: JOURNAL_VIEW for t in JOURNAL_BASE_TABLES}}
 READABLE_ML_TABLES = frozenset({"ml_runs", "ml_daily_features", "ml_feature_correlations", "ml_baselines"})
 DENIED_TABLES = frozenset({
     "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
@@ -68,7 +75,7 @@ READABLE_TABLES = frozenset({
     "health_heart_rate", "health_quantity", "health_sleep", "workouts", "workout_route", "state_of_mind",
     "mood_labels", "mood_associations", "daily_summary", "daily_summary_complete", "power_daily", "gap_annotations",
     # journal, photos (base tables are reachable only through photos_visible: see PHOTO_BASE_TABLES)
-    "journal_entries", PHOTOS_VIEW,
+    JOURNAL_VIEW, PHOTOS_VIEW,
     # money and context
     "transactions", "fx_rates", "cost_of_living", "weather_daily", "weather_hourly", "place_weather",
     # derived ML outputs
@@ -86,7 +93,20 @@ DENIED_COLUMNS = frozenset({
 })
 
 
+# The tables the current query read, for the audit counts (app/audit.py): names only, set by query().
+_touched: contextvars.ContextVar = contextvars.ContextVar("db_touched", default=None)
+
+
 def _authorizer(action, arg1, arg2, dbname, source):
+    verdict = _decide(action, arg1, arg2, dbname, source)
+    if action == sqlite3.SQLITE_READ and verdict != sqlite3.SQLITE_DENY and arg1 and not arg1.lower().startswith("sqlite_"):
+        seen = _touched.get()
+        if seen is not None:
+            seen.add(arg1.lower())
+    return verdict
+
+
+def _decide(action, arg1, arg2, dbname, source):
     if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_READ:
@@ -96,8 +116,8 @@ def _authorizer(action, arg1, arg2, dbname, source):
         # SQLite also reports a column-less read when it merely scans a table (count(*), SELECT 1, and the scan behind a
         # view). No column value is read, so the only thing it can reveal is a row count; every real column
         # (including rowid) is reported separately and checked below.
-        if table in PHOTO_BASE_TABLES:
-            if arg2 and (source or "").lower() != PHOTOS_VIEW:
+        if table in VIEW_ONLY_TABLES:
+            if arg2 and (source or "").lower() != VIEW_ONLY_TABLES[table]:
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
         if table.startswith("sqlite_"):          # the schema tables (sqlite_master): the model is shown the schema
@@ -153,6 +173,7 @@ def _get_conn(replica: bool = False) -> sqlite3.Connection:
     conn.set_authorizer(_authorizer)
     return conn
 
+
 def _is_select(sql: str) -> bool:
     # Filter out empty tokens (trailing semicolons produce a None-type statement)
     parsed = [s for s in sqlparse.parse(sql.strip()) if s.get_type() is not None]
@@ -170,7 +191,9 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
         row_limit = 100
     row_limit = max(1, min(row_limit, MAX_ROWS))
     deadline = time.monotonic() + (QUERY_TIMEOUT_S if timeout_s is None else timeout_s)
+    touched: set = set()
     conn = _get_conn(replica)
+    touch_token = _touched.set(touched)
     # Abort the statement once the deadline passes: SQLite raises "interrupted" from inside the query.
     conn.set_progress_handler(lambda: 1 if time.monotonic() > deadline else 0, _PROGRESS_EVERY)
     try:
@@ -179,6 +202,7 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
         rows = cursor.fetchmany(row_limit + 1)
         truncated = len(rows) > row_limit
         rows = rows[:row_limit]
+        audit.note_query(touched, len(rows))
         return {
             "columns": columns,
             "rows": [list(row) for row in rows],
@@ -203,6 +227,7 @@ def query(sql: str, params: tuple = (), row_limit: int = 100, timeout_s: float |
             "error": error,
         }
     finally:
+        _touched.reset(touch_token)
         conn.close()
 
 def _hide_denied_columns(table: str, sql: str) -> str:

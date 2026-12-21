@@ -24,6 +24,7 @@ from starlette.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field  # type: ignore
 
 from config import settings
+import audit
 from api.auth_key import key_ok
 from api.steps import summarise_call  # noqa: F401  (shared with /chat; tests use journal.summarise_call)
 from llm.ollama import ComputeWarmingUp
@@ -152,6 +153,7 @@ async def run_interview_turn(provider, messages: list[dict], dispatch) -> tuple[
 
 
 def _dispatch(name: str, args: dict):
+    audit.note_tool(name)
     if name == "query_db":
         from tools import query_db
         return query_db.run(**args)
@@ -165,7 +167,7 @@ def _dispatch(name: str, args: dict):
 
 
 # Only the tables worth querying for a day's context: keeps the prompt small and the model on topic.
-INTERVIEW_TABLES = ("place_visits", "known_places", "places", "transactions", "daily_summary", "journal_entries",
+INTERVIEW_TABLES = ("place_visits", "known_places", "places", "transactions", "daily_summary", "journal_visible",
                     "photos_visible", "flights", "state_of_mind", "sub_places")
 
 

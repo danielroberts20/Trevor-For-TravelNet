@@ -360,3 +360,52 @@ def test_overland_and_weather_raw_payloads_are_not_readable(db):
     assert "HOME-SSID" not in str(out)
     assert "HOME-SSID" not in str(db_client.query("SELECT raw_json FROM location_overland"))
     assert "raw_json" not in db_client.get_schema().split("-- location_overland")[1].split("\n\n")[0]
+
+
+# --- journal entries: readable only through journal_visible (the owner's "hide from Trevor" switch) -----------------
+
+@pytest.fixture
+def journal_db(db):
+    c = sqlite3.connect(db)
+    c.executescript("""
+        CREATE TABLE journal_entries (id TEXT PRIMARY KEY, text TEXT, import_key TEXT, trevor_visible INTEGER NOT NULL DEFAULT 1);
+        INSERT INTO journal_entries VALUES ('a', 'SHOWN-ENTRY', 'KEY-A', 1);
+        INSERT INTO journal_entries VALUES ('b', 'HIDDEN-ENTRY', 'KEY-B', 0);
+        CREATE VIEW journal_visible AS SELECT id, text FROM journal_entries WHERE trevor_visible = 1;
+    """)
+    c.commit()
+    c.close()
+    return db
+
+
+def test_the_journal_view_shows_only_entries_the_owner_left_visible(journal_db):
+    out = db_client.query("SELECT id, text FROM journal_visible")
+    assert out["rows"] == [["a", "SHOWN-ENTRY"]]
+
+
+@pytest.mark.parametrize("sql", [
+    "SELECT * FROM journal_entries",
+    "SELECT text FROM journal_entries WHERE trevor_visible = 0",
+    "SELECT import_key FROM journal_entries",
+    "SELECT id FROM journal_entries",
+    "SELECT v.id FROM journal_visible v JOIN journal_entries e ON e.id = v.id",
+    "SELECT id FROM journal_visible WHERE id IN (SELECT id FROM journal_entries WHERE trevor_visible = 0)",
+    "SELECT (SELECT text FROM journal_entries WHERE id = 'b')",
+    "WITH x AS (SELECT * FROM journal_entries) SELECT * FROM x",
+    "SELECT * FROM main.journal_entries",
+    "SELECT * FROM JOURNAL_ENTRIES",
+    "SELECT rowid FROM journal_entries",
+])
+def test_the_journal_base_table_is_unreachable_in_any_shape(journal_db, sql):
+    out = db_client.query(sql)
+    assert out["rows"] == [] and "not available" in out["error"], sql
+
+
+def test_hidden_entry_text_never_appears_through_the_view(journal_db):
+    assert "HIDDEN-ENTRY" not in str(db_client.query("SELECT * FROM journal_visible"))
+
+
+def test_schema_shows_the_journal_view_and_not_the_base_table(journal_db):
+    schema = db_client.get_schema()
+    assert "-- journal_visible" in schema and "-- journal_entries\n" not in schema
+    assert "import_key" not in schema.split("-- journal_visible")[1].split("\n\n")[0]

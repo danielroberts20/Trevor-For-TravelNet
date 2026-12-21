@@ -52,6 +52,7 @@ class EntryIn(BaseModel):
 class EntriesRequest(BaseModel):
     entries: list[EntryIn]
     reconcile: bool = False   # True: `entries` is the complete set; delete anything else
+    delete_ids: list[str] = []   # entries the owner hid from Trevor: drop their documents now
 
 
 class PhotoIn(BaseModel):
@@ -141,7 +142,7 @@ async def ingest_entries(request: EntriesRequest, x_api_key: str = Header(defaul
     if not key_ok(x_api_key, settings.trevor_api_key):
         raise HTTPException(status_code=401, detail="Unauthorised")
     try:
-        result = await upsert_entries([e.model_dump() for e in request.entries], request.reconcile)
+        result = await upsert_entries([e.model_dump() for e in request.entries], request.reconcile, request.delete_ids)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     logger.info("Journal entries ingested: %s", result)

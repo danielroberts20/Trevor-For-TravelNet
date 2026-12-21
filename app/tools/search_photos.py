@@ -11,6 +11,8 @@ never comes back. If that check cannot run, nothing is returned (fail closed).
 
 from datetime import date
 
+import audit
+
 TOOL_DEFINITION = {
     "type": "function",
     "function": {
@@ -109,4 +111,5 @@ async def run(query: str, n_results: int = 8, date_from: str | None = None, date
     results = [format_result(h) for h in hits if h.get("metadata", {}).get("photo_id") in allowed]
     if not results:
         return [{"text": "No photos matched that query and date range."}]
+    audit.note_hits("photos", len(results))
     return results

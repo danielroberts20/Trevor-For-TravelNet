@@ -19,6 +19,8 @@ from api.ingest import router as ingest_router
 from api.journal import router as journal_router
 from api.docs import router as docs_router
 from api.insights import router as insights_router
+from api.audit import router as audit_router
+import audit
 
 configure_logging()
 # chromadb 0.5.5 calls posthog.capture() with the old signature; with a newer posthog every client
@@ -73,6 +75,7 @@ async def lifespan(app: FastAPI):
         "chroma": chroma_status,
     }
 
+    audit.prune()
     start_background_tasks()
 
     yield
@@ -99,6 +102,19 @@ app.include_router(ingest_router, prefix="/ingest")
 app.include_router(journal_router, prefix="/journal", tags=["journal"])
 app.include_router(docs_router, prefix="/help", tags=["help"])   # POST /help/ask; /docs is FastAPI's own API page
 app.include_router(insights_router, prefix="/insights", tags=["insights"])
+app.include_router(audit_router, prefix="/audit", tags=["audit"])
+
+
+@app.middleware("http")
+async def audit_turns(request, call_next):
+    """One audit record per request that used the LLM provider or the database (counts only, never content)."""
+    if request.url.path in ("/health", "/docs", "/openapi.json") or request.url.path.startswith("/audit"):
+        return await call_next(request)
+    token = audit.begin(request.url.path)
+    try:
+        return await call_next(request)
+    finally:
+        audit.finish(token)
 
 @app.get("/health")
 async def health():
