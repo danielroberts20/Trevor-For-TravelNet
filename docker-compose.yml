@@ -15,14 +15,15 @@ services:
       - /home/dan/.config/travelnet-compute:/run/secrets/compute:ro
     ports:
       - "127.0.0.1:8300:8300"   # loopback only: the Dashboard and TravelNet reach Trevor as http://trevor:8300 on the Docker network
-    # Hardening (privacy audit 2026-12-18). Root is kept for now because the Chroma folders are root-owned; the
-    # capabilities are cut to the one it needs to write files owned by uid 1000.
+    # Hardening (privacy audit 2026-12-18). Runs as the host user (uid 1000) with every capability dropped. Needs the
+    # Chroma and state folders owned by 1000 (sudo chown -R 1000:1000 on both): they were root-owned until then.
+    user: "1000:1000"
     cap_drop: [ALL]
-    cap_add: [DAC_OVERRIDE]
     security_opt:
       - no-new-privileges:true
     environment:
       - PYTHONDONTWRITEBYTECODE=1
+      - HOME=/tmp
     restart: unless-stopped
     healthcheck:           # /docs is static; /health opens a Chroma client on every call, too heavy for a 30 s probe
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8300/docs', timeout=5)"]
