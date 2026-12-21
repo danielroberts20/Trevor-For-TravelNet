@@ -67,6 +67,10 @@ class Settings(BaseSettings):
 
     travel_yml_path: Path = Field(alias="TRAVEL_YML_PATH")
 
+    # Trevor's own record of what it sent to the LLM provider (counts only; see app/audit.py). In the /state volume,
+    # Trevor's own writable database folder.
+    audit_db_path: str = Field(default="/state/trevor_audit.sqlite", alias="AUDIT_DB_PATH")
+
     class Config:
         env_file = ".env"
         extra = "ignore"

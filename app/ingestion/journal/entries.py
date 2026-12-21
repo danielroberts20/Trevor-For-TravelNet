@@ -66,7 +66,7 @@ def build_metadata(e: dict, content_hash: str) -> dict:
     return meta
 
 
-async def upsert_entries(entries: list[dict], reconcile: bool = False) -> dict:
+async def upsert_entries(entries: list[dict], reconcile: bool = False, delete_ids: list[str] | None = None) -> dict:
     """Upsert entries; with reconcile=True, delete documents not in `entries`.
 
     An entry whose embedding text is unchanged only has its metadata refreshed
@@ -99,8 +99,14 @@ async def upsert_entries(entries: list[dict], reconcile: bool = False) -> dict:
         embedded += 1
 
     deleted = 0
+    if delete_ids:
+        # Entries the owner switched "hide from Trevor" off. Chroma ignores ids it does not hold.
+        present = [i for i in delete_ids if i in known]
+        if present:
+            collection.delete(ids=present)
+        deleted += len(present)
     if reconcile:
-        stale = [i for i in known if i not in {e["id"] for e in entries}]
+        stale = [i for i in known if i not in {e["id"] for e in entries} and i not in set(delete_ids or [])]
         if stale:
             collection.delete(ids=stale)
             deleted = len(stale)

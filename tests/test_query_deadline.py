@@ -20,7 +20,7 @@ def db(tmp_path):
     c.commit()
     c.close()
 
-    def conn():
+    def conn(*_a, **_k):
         k = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
         k.row_factory = sqlite3.Row
         return k

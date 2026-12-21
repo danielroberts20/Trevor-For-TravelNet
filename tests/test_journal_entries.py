@@ -79,13 +79,13 @@ class FakeCollection:
         for i in ids: self.docs.pop(i)
 
 
-def _run(entries, collection, reconcile=False):
+def _run(entries, collection, reconcile=False, delete_ids=None):
     provider = MagicMock(); calls = []
     async def embed(t): calls.append(t); return [0.0]
     provider.embed = embed
     with patch("retrieval.chroma_client.get_collection", return_value=collection), \
          patch("llm.provider.get_provider", return_value=provider):
-        return asyncio.run(upsert_entries(entries, reconcile)), calls
+        return asyncio.run(upsert_entries(entries, reconcile, delete_ids)), calls
 
 
 def test_unchanged_entries_skip_embedding_and_reconcile_deletes_stale():
@@ -106,3 +106,18 @@ def test_text_change_re_embeds_and_empty_reconcile_is_refused():
     assert r["embedded"] == 1 and len(calls) == 1
     with pytest.raises(ValueError):
         _run([], col, reconcile=True)
+
+
+def test_delete_ids_drop_hidden_entries_from_the_index_without_embedding_anything():
+    col = FakeCollection()
+    _run([_e(id="a"), _e(id="b")], col)
+    r, calls = _run([], col, delete_ids=["b", "never-indexed"])
+    assert r == {"embedded": 0, "refreshed": 0, "deleted": 1} and calls == []
+    assert list(col.docs) == ["a"]
+
+
+def test_a_full_reconcile_does_not_double_count_an_entry_dropped_in_the_same_push():
+    col = FakeCollection()
+    _run([_e(id="a"), _e(id="b")], col)
+    r, _ = _run([_e(id="a")], col, reconcile=True, delete_ids=["b"])
+    assert r["deleted"] == 1 and list(col.docs) == ["a"]

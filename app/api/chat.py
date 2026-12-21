@@ -25,6 +25,7 @@ from pydantic import BaseModel #type: ignore
 from datetime import date
 import json
 from config import settings
+import audit
 from api.auth_key import key_ok
 from compute.manager import record_chat
 from tools.search_journal import TOOL_DEFINITION as SEARCH_JOURNAL_TOOL
@@ -156,6 +157,7 @@ async def _run_turn(messages: list[dict], provider, temperature: float, work: di
 def _dispatch_tool(tool_call: dict) -> dict:
     name = tool_call["name"]
     args = tool_call["arguments"]  # already parsed from JSON by provider
+    audit.note_tool(name)
 
     if name == "query_db":
         from tools import query_db

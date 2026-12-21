@@ -16,6 +16,7 @@ Prompt caching: OpenAI automatically caches repeated prompt prefixes
 
 import json
 import openai as openai_lib
+import audit
 from llm.base import BaseLLMProvider
 from config import settings
 
@@ -67,6 +68,7 @@ class OpenAIProvider(BaseLLMProvider):
                 raise
             kwargs.pop("temperature")
             response = await create(**kwargs)
+        audit.note_llm(kwargs["model"], getattr(response, "usage", None))
         choice = response.choices[0]
         message = choice.message
 
@@ -94,4 +96,5 @@ class OpenAIProvider(BaseLLMProvider):
             model="text-embedding-3-small",
             input=text,
         )
+        audit.note_embed(len(text))
         return response.data[0].embedding

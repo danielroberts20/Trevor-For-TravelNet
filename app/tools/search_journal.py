@@ -11,6 +11,8 @@ so the model can weigh a same-day account differently from a memory written week
 
 from datetime import date, timedelta
 
+import audit
+
 from retrieval.periods import retro_days_for
 
 # Longest written_from..written_to span. The filter is a list of dates (Chroma range filters are numeric-only and
@@ -149,4 +151,5 @@ async def run(query: str, n_results: int = 5, date_from: str | None = None,
     hits = search(Collection.JOURNAL, embedding, n_results=min(n_results, count), where=where)
     if not hits:
         return [{"text": "No journal entries matched that query and date range.", "metadata": {}}]
+    audit.note_hits("journal", len(hits))
     return [format_result(h) for h in hits]
