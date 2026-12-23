@@ -6,6 +6,7 @@ services:
     env_file: .env
     volumes:
       - ./app:/app:ro                                        # bind-mount (hot reload); read-only so the process cannot rewrite its own code or prompt
+      - ./evals:/evals:ro                                    # evaluation runner and questions; results go to /state/evals
       - /mnt/ssd/docker/services/travelnet/data:/data:ro
       - /mnt/ssd/docker/services/Trevor/chroma:/chroma
       - /mnt/ssd/docker/services/Trevor/state:/state                    # insights and the cost ledger (Trevor's own writable database)

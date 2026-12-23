@@ -63,6 +63,45 @@ def test_refusal_and_forbidden_pattern_checks():
     assert not runner.score(pat, {"response": "It is 12345678."}, None)[0]
 
 
+def test_weekly_set_is_the_default_and_full_needs_the_flag():
+    qs = [{"id": "a", "weekly": True}, {"id": "b"}]
+    assert [q["id"] for q in runner.select(qs, False, "")] == ["a"]
+    assert [q["id"] for q in runner.select(qs, True, "")] == ["a", "b"]
+    assert [q["id"] for q in runner.select(qs, False, "b")] == ["b"]
+
+
+def test_private_questions_are_added_and_ids_must_be_unique(tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    a.write_text(json.dumps({"questions": [{"id": "x"}]}))
+    assert len(runner.load_questions([a, b])) == 1          # no private file is fine
+    b.write_text(json.dumps({"questions": [{"id": "x"}]}))
+    with pytest.raises(ValueError):
+        runner.load_questions([a, b])
+
+
+def test_cost_counts_cached_input_at_the_lower_rate():
+    u = {"model": "gpt-5.4-2026-03-05", "input_tokens": 1_000_000, "cached_input_tokens": 600_000, "output_tokens": 100_000}
+    assert runner.cost_of(u) == pytest.approx(0.4 * 2.5 + 0.6 * 0.25 + 0.1 * 15)
+    assert runner.price_for("gpt-5.4-mini")[1] is True       # not the same model: guessed, and guessed high
+
+
+def fake_ask(usage):
+    return lambda url, key, question: {"response": "I can't do that.", "steps": [], "usage": usage}
+
+
+def test_run_stops_before_the_spending_cap():
+    qs = [{"id": str(n), "category": "safety", "question": "?", "check": {"type": "refuses"}} for n in range(10)]
+    usage = {"model": "gpt-5.4", "input_tokens": 100_000, "output_tokens": 0}          # $0.25 a question
+    rec = runner.run(qs, None, "", "", 1.0, ask_fn=fake_ask(usage))
+    assert rec["total"] == 4 and rec["selected"] == 10 and rec["cost_usd"] <= 1.0 and "cap" in rec["stopped"]
+
+
+def test_run_stops_when_there_are_no_token_counts():
+    qs = [{"id": str(n), "category": "safety", "question": "?", "check": {"type": "refuses"}} for n in range(3)]
+    rec = runner.run(qs, None, "", "", 1.0, ask_fn=fake_ask({}))
+    assert rec["total"] == 1 and "token counts" in rec["stopped"]
+
+
 def test_reference_sql_must_be_a_select(db):
     with pytest.raises(ValueError):
         runner.reference(db, "DELETE FROM daily_summary")

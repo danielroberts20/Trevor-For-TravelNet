@@ -83,6 +83,19 @@ class ChatResponse(BaseModel):
     steps: list[dict] = []
     sources: list[dict] = []
     figures: list[dict] = []
+    # Model name and token counts for this turn (counts only), so the evaluation can price each question.
+    usage: dict = {}
+
+def _add_usage(total: dict, result: dict) -> None:
+    """Add one model call's token counts to the turn's total."""
+    usage = result.get("usage")
+    if not usage:
+        return
+    total["model"] = result.get("model") or total.get("model", "")
+    total["llm_calls"] = total.get("llm_calls", 0) + 1
+    for k in ("input_tokens", "cached_input_tokens", "output_tokens"):
+        total[k] = total.get(k, 0) + int(usage.get(k, 0))
+
 
 def _build_messages(request: ChatRequest, db_schema: str) -> list[dict]:
     """
@@ -101,9 +114,9 @@ def _build_messages(request: ChatRequest, db_schema: str) -> list[dict]:
 MAX_TOOL_ITERATIONS = 5
 
 async def _run_turn(messages: list[dict], provider, temperature: float, work: dict | None = None) -> str:
-    """The tool loop. Returns the reply text. If `work` is given, it is filled with steps, sources and figures."""
+    """The tool loop. Returns the reply text. If `work` is given, it is filled with steps, sources, figures and usage."""
     if work is not None:
-        work.setdefault("steps", []); work.setdefault("sources", []); work.setdefault("figures", [])
+        work.setdefault("steps", []); work.setdefault("sources", []); work.setdefault("figures", []); work.setdefault("usage", {})
     for i in range(MAX_TOOL_ITERATIONS):
         is_last = i == MAX_TOOL_ITERATIONS - 1
 
@@ -118,6 +131,8 @@ async def _run_turn(messages: list[dict], provider, temperature: float, work: di
 
         result = await provider.chat(messages, tools=TOOLS, temperature=temperature)
         finish_reason = result.get("finish_reason")
+        if work is not None:
+            _add_usage(work["usage"], result)
         # Sizes and tool names only: replies and tool arguments hold the owner's private data.
         logger.info("Chat step %d: finish=%s, tools=%s, %d characters", i + 1, finish_reason,
                     [c.get("name") for c in result.get("tool_calls") or []], len(result.get("content") or ""))
@@ -203,7 +218,8 @@ async def chat(
         ]
         
         return ChatResponse(response=response_text, history=updated_history,
-                            steps=work["steps"], sources=work["sources"], figures=work["figures"])
+                            steps=work["steps"], sources=work["sources"], figures=work["figures"],
+                            usage=work["usage"])
  
     except ComputeWarmingUp as e:
         raise HTTPException(

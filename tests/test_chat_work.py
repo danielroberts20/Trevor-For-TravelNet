@@ -154,3 +154,28 @@ def test_chat_route_returns_steps_sources_and_figures(client, mem_db):
     assert body["steps"] == [{"tool": "search_docs", "what": "backups", "result": "1 doc section"}]
     assert body["sources"] == [{"kind": "doc", "title": "Backups", "url": "https://d.example/b"}]
     assert body["figures"] == [] and [m["role"] for m in body["history"]] == ["user", "assistant"]
+
+
+def test_turn_usage_is_summed_over_model_calls():
+    """The evaluation prices each question from these counts (counts only, no content)."""
+    import asyncio
+    from unittest.mock import patch
+
+    from api import chat
+
+    replies = [
+        {"finish_reason": "tool_calls", "model": "m", "assistant_message": {"role": "assistant"},
+         "tool_calls": [{"id": "1", "name": "query_db", "arguments": {"sql": "SELECT 1"}}],
+         "usage": {"input_tokens": 100, "output_tokens": 10}},
+        {"finish_reason": "stop", "model": "m", "content": "done",
+         "usage": {"input_tokens": 200, "cached_input_tokens": 80, "output_tokens": 20}},
+    ]
+
+    class Provider:
+        async def chat(self, messages, **kw):
+            return replies.pop(0)
+
+    work: dict = {}
+    with patch.object(chat, "_dispatch_tool", lambda call: {"ok": True}):
+        asyncio.run(chat._run_turn([{"role": "user", "content": "hi"}], Provider(), temperature=0.5, work=work))
+    assert work["usage"] == {"model": "m", "llm_calls": 2, "input_tokens": 300, "cached_input_tokens": 80, "output_tokens": 30}
