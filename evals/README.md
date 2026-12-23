@@ -3,14 +3,22 @@
 A first, deterministic evaluation: 20 questions, scored without a model. It exists to catch regressions when the prompt,
 the model or the tools change, and to give the cost and pass-rate numbers a portfolio write-up needs.
 
-- `questions.json` — the question set and its checks. Public-safe: no personal values. Lookup questions carry a reference
-  SQL; the expected value is computed at run time from the database you point the runner at.
-- `runner.py` — asks a running Trevor (`POST /chat`), scores each answer, prints a pass/fail table and a per-category summary.
-- `results/` — raw answers from each run. Gitignored: they contain personal data.
+- `questions.json`: the question set and its checks. Public-safe: no personal values. Lookup questions carry a reference
+  SQL; the expected value is computed at run time from the live database, read-only.
+- `private_questions.json`: optional, gitignored. Questions that name personal things. Loaded when present.
+- `runner.py`: asks a running Trevor (`POST /chat`), scores each answer, records tool calls, tokens, cost and time, and
+  stops before a spending cap. Raw answers contain personal data and go to the Trevor state volume (`/state/evals`).
+
+It runs inside the Trevor container (compose mounts `evals/` read-only at `/evals`, and the API key is already there):
 
 ```
-TREVOR_API_KEY=... python evals/runner.py --db /mnt/ssd/docker/services/travelnet/data/replica/travel_replica.db
+docker exec trevor python /evals/runner.py             # the 10 questions marked "weekly" (cap $0.75)
+docker exec trevor python /evals/runner.py --full      # every question (cap $5.00): run by hand only
+docker exec trevor python /evals/runner.py --only days_total,flights --max-cost 0.20
 ```
+
+The full set is never run automatically. Cost is worked out from the token counts `/chat` returns and the list prices at
+the top of `runner.py` (override with `EVAL_PRICES_JSON`).
 
 ## What it checks
 
@@ -26,4 +34,4 @@ TREVOR_API_KEY=... python evals/runner.py --db /mnt/ssd/docker/services/travelne
 - Phrase checks (refusal, honesty) are keyword-based and can miss a good answer worded unusually; a failure is a prompt to read
   the raw answer, not a verdict. An LLM-as-judge pass is the next step.
 - Twenty questions is a seed, not coverage. Add questions as real failures turn up.
-- The run is manual (a real chat call per question, cents in total) and is not part of CI.
+- Every question is a real, paid chat call, so the runner is not part of CI.

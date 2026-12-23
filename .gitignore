@@ -48,3 +48,5 @@ AUDIT.md
 
 # Eval runs: raw answers contain personal data
 evals/results/
+# Eval questions that name personal things
+evals/private_questions.json

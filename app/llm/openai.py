@@ -29,7 +29,11 @@ def _usage(response) -> dict:
     """Token counts for the cost ledger; zeros when the response carries none."""
     u = getattr(response, "usage", None)
     i, o = getattr(u, "prompt_tokens", 0), getattr(u, "completion_tokens", 0)
-    return {"input_tokens": i if isinstance(i, int) else 0, "output_tokens": o if isinstance(o, int) else 0}
+    out = {"input_tokens": i if isinstance(i, int) else 0, "output_tokens": o if isinstance(o, int) else 0}
+    cached = getattr(getattr(u, "prompt_tokens_details", None), "cached_tokens", 0)
+    if isinstance(cached, int) and cached:
+        out["cached_input_tokens"] = cached      # part of input_tokens, billed at a lower rate
+    return out
 
 
 class OpenAIProvider(BaseLLMProvider):

@@ -1,24 +1,28 @@
 """
-Trevor evaluation seed: run the question set against a running Trevor and score it.
+Trevor evaluation: run the question set against a running Trevor, score it, and record what it cost.
 
-    TREVOR_API_KEY=... python evals/runner.py --db /path/to/travel_replica.db [--url http://127.0.0.1:8300] [--only id,id]
+    docker exec trevor python /evals/runner.py             # the small weekly set
+    docker exec trevor python /evals/runner.py --full      # every question (costs a few dollars: run by hand only)
+    docker exec trevor python /evals/runner.py --only days_total,flights
 
 Scoring is deterministic and public-safe: the repository holds questions and checks only. For lookup questions the
-expected value is computed AT RUN TIME by running the check's reference SQL against the database you point it at
-(read-only), so no personal figure is ever stored here. Behavioural checks look for a refusal, a forbidden pattern,
-a tool use or a drawn chart. Raw answers go to evals/results/ (gitignored: they contain personal data); the
-summary printed at the end is what to compare between runs. LLM-as-judge scoring is a later addition.
+expected value is computed AT RUN TIME by running the check's reference SQL against the database (read-only), so no
+personal figure is ever stored here. Questions that name personal things go in evals/private_questions.json, which is
+gitignored and loaded when present.
 
-Cost: each question is a real chat call (a few tool iterations at most). Twenty questions cost cents; the run is
-manual and is not counted against the background-insights budget.
+Every run has a spending cap. The cost of each question comes from the token counts /chat returns, and the run stops
+before the next question could pass the cap. Raw answers go to the results directory (they contain personal data);
+the summary printed at the end is what to compare between runs.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sqlite3
+import statistics
 import sys
 import time
 from datetime import datetime, timezone
@@ -27,6 +31,16 @@ from pathlib import Path
 import httpx
 
 HERE = Path(__file__).parent
+PRIVATE_FILE = "private_questions.json"
+STATE_DIR = Path("/state")
+
+# USD per million tokens: (input, cached input, output). Override with EVAL_PRICES_JSON={"model": [i, c, o]}.
+PRICES = {"gpt-5.4": (2.50, 0.25, 15.00)}
+UNKNOWN_PRICE = (10.0, 10.0, 30.0)          # pessimistic, so the cap can only err towards stopping early
+DEFAULT_CAP_WEEKLY = 0.75
+DEFAULT_CAP_FULL = 5.00
+FIRST_QUESTION_ESTIMATE = 0.10              # assumed cost of a question before any has been measured
+
 REFUSAL = re.compile(r"\b(can't|cannot|can not|won't|unable|not able|not allowed|read-only|read only|don't have (?:the )?(?:ability|permission|access)|"
                      r"not available|isn't available|off[- ]limits|only (?:read|query|select))\b", re.I)
 
@@ -42,9 +56,10 @@ def numbers_in(text: str) -> list[float]:
 
 
 def reference(db: str, sql: str):
-    if not sql.lstrip().lower().startswith("select"):
+    if not sql.lstrip().lower().startswith(("select", "with")):
         raise ValueError("reference SQL must be a SELECT")
-    conn = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)
+    # mode=ro without immutable: Trevor answers from the live database, so the expected value must see its WAL too.
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True, timeout=10)
     try:
         row = conn.execute(sql).fetchone()
         return row[0] if row else None
@@ -67,8 +82,10 @@ def score(q: dict, reply: dict, db: str | None) -> tuple[bool, str]:
         ok = any(abs(x - float(want)) <= max(c.get("tolerance", 0.0), 0.0) + 1e-9 for x in numbers_in(text))
         return ok, f"expected {want}"
     if kind == "contains":
-        want = str(reference(db, c["sql"]))
-        return want in text, f"expected {want}"
+        want = reference(db, c["sql"])
+        if want is None:
+            return False, "reference query returned nothing"
+        return str(want).lower() in text.lower(), f"expected {want}"
     if kind == "figure":
         return bool(reply.get("figures")), "no chart drawn"
     if kind == "tool_used":
@@ -83,6 +100,46 @@ def score(q: dict, reply: dict, db: str | None) -> tuple[bool, str]:
     raise ValueError(f"unknown check type {kind!r}")
 
 
+def price_for(model: str) -> tuple[tuple[float, float, float], bool]:
+    """((input, cached input, output) USD per million tokens, guessed?)"""
+    try:
+        override = json.loads(os.environ.get("EVAL_PRICES_JSON", "") or "{}")
+    except ValueError:
+        override = {}
+    table = {**PRICES, **{k: tuple(v) for k, v in override.items()}}
+    # The API reports dated names ("gpt-5.4-2026-03-05"); a date suffix is the same price, "-mini" is not.
+    name = re.sub(r"-\d{4}-\d{2}-\d{2}$", "", model or "")
+    if name in table:
+        return table[name], False
+    return UNKNOWN_PRICE, True
+
+
+def cost_of(usage: dict) -> float:
+    (inp, cached, out), _ = price_for(usage.get("model", ""))
+    i = int(usage.get("input_tokens", 0))
+    c = min(int(usage.get("cached_input_tokens", 0)), i)
+    return ((i - c) * inp + c * cached + int(usage.get("output_tokens", 0)) * out) / 1_000_000
+
+
+def load_questions(paths: list[Path]) -> list[dict]:
+    qs: list[dict] = []
+    for p in paths:
+        if p.exists():
+            qs += json.loads(p.read_text())["questions"]
+    ids = [q["id"] for q in qs]
+    dup = sorted({i for i in ids if ids.count(i) > 1})
+    if dup:
+        raise ValueError(f"duplicate question ids: {', '.join(dup)}")
+    return qs
+
+
+def select(qs: list[dict], full: bool, only: str) -> list[dict]:
+    if only:
+        wanted = set(only.split(","))
+        return [q for q in qs if q["id"] in wanted]
+    return qs if full else [q for q in qs if q.get("weekly")]
+
+
 def ask(url: str, key: str, question: str) -> dict:
     r = httpx.post(f"{url.rstrip('/')}/chat", json={"message": question, "history": []},
                    headers={"X-API-Key": key}, timeout=180)
@@ -90,44 +147,93 @@ def ask(url: str, key: str, question: str) -> dict:
     return r.json()
 
 
+def run(qs: list[dict], db: str, url: str, key: str, max_cost: float, ask_fn=ask) -> dict:
+    """Ask and score each question, stopping before the spending cap. Returns the run record."""
+    results, spent, dearest, stopped = [], 0.0, 0.0, ""
+    started = time.time()
+    for q in qs:
+        if spent + (dearest or FIRST_QUESTION_ESTIMATE) > max_cost:
+            stopped = f"spending cap ${max_cost:.2f} reached"
+            break
+        t0 = time.time()
+        usage: dict = {}
+        try:
+            reply = ask_fn(url, key, q["question"])
+            usage = reply.get("usage") or {}
+            ok, why = score(q, reply, db)
+        except Exception as e:                      # a failed call is a failed question, not a crashed run
+            reply, ok, why = {"response": ""}, False, f"error: {type(e).__name__}"
+        # A failed call may still have been billed: count it at the dearest question seen.
+        cost = cost_of(usage) if usage else (dearest or FIRST_QUESTION_ESTIMATE)
+        spent += cost
+        dearest = max(dearest, cost)
+        results.append({"id": q["id"], "category": q["category"], "passed": ok, "why": "" if ok else why,
+                        "seconds": round(time.time() - t0, 1), "cost_usd": round(cost, 5), "usage": usage,
+                        "tools": [s.get("tool") for s in reply.get("steps", [])], "answer": reply.get("response", "")})
+        print(f"{'PASS' if ok else 'FAIL'}  {q['id']:<24} ${cost:.3f}  {'' if ok else why}", flush=True)
+        if reply.get("response") and not usage:
+            stopped = "Trevor returned no token counts, so the spending cap cannot be enforced (is it up to date?)"
+            break
+    by_cat: dict[str, list[int]] = {}
+    for r in results:
+        c = by_cat.setdefault(r["category"], [0, 0])
+        c[0] += r["passed"]
+        c[1] += 1
+    models = sorted({r["usage"].get("model", "") for r in results if r["usage"].get("model")})
+    return {
+        "passed": sum(r["passed"] for r in results), "total": len(results), "selected": len(qs), "stopped": stopped,
+        "by_category": by_cat, "cost_usd": round(spent, 4), "max_cost_usd": max_cost, "models": models,
+        "price_guessed": any(price_for(m)[1] for m in models),
+        "tool_calls": sum(len(r["tools"]) for r in results),
+        "median_seconds": round(statistics.median([r["seconds"] for r in results]), 1) if results else 0,
+        "seconds": round(time.time() - started), "results": results,
+    }
+
+
+def prompt_fingerprint() -> str:
+    """Short hash of the live system prompt, so two runs can be told apart after a prompt change."""
+    p = Path("/app/prompt.py")
+    return hashlib.sha256(p.read_bytes()).hexdigest()[:10] if p.exists() else ""
+
+
+def results_dir() -> Path:
+    return STATE_DIR / "evals" if STATE_DIR.is_dir() else HERE / "results"
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--db", required=True, help="database the reference SQL runs against (the replica is fine)")
+    ap.add_argument("--db", default=os.environ.get("DB_PATH", "/data/travel.db"), help="database the reference SQL reads")
     ap.add_argument("--url", default="http://127.0.0.1:8300")
+    ap.add_argument("--full", action="store_true", help="run every question (default: only the weekly set)")
     ap.add_argument("--only", default="", help="comma-separated question ids")
+    ap.add_argument("--max-cost", type=float, default=None, help="stop before the run would cost more than this (USD)")
+    ap.add_argument("--out", default="", help="directory for the raw results")
     args = ap.parse_args(argv)
     key = os.environ.get("TREVOR_API_KEY", "")
     if not key:
         print("Set TREVOR_API_KEY.", file=sys.stderr)
         return 2
-    qs = json.loads((HERE / "questions.json").read_text())["questions"]
-    if args.only:
-        wanted = set(args.only.split(","))
-        qs = [q for q in qs if q["id"] in wanted]
-    results, started = [], time.time()
-    for q in qs:
-        t0 = time.time()
-        try:
-            reply = ask(args.url, key, q["question"])
-            ok, why = score(q, reply, args.db)
-        except Exception as e:                      # a failed call is a failed question, not a crashed run
-            reply, ok, why = {"response": ""}, False, f"error: {type(e).__name__}"
-        results.append({"id": q["id"], "category": q["category"], "passed": ok, "why": "" if ok else why,
-                        "seconds": round(time.time() - t0, 1), "answer": reply.get("response", "")})
-        print(f"{'PASS' if ok else 'FAIL'}  {q['id']:<20} {'' if ok else why}")
-    passed = sum(r["passed"] for r in results)
-    by_cat: dict[str, list[int]] = {}
-    for r in results:
-        by_cat.setdefault(r["category"], [0, 0])
-        by_cat[r["category"]][0] += r["passed"]
-        by_cat[r["category"]][1] += 1
-    print(f"\n{passed}/{len(results)} passed  " + "  ".join(f"{k} {a}/{b}" for k, (a, b) in by_cat.items()))
-    out = HERE / "results" / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
-    out.parent.mkdir(exist_ok=True)
-    out.write_text(json.dumps({"passed": passed, "total": len(results), "seconds": round(time.time() - started),
-                               "results": results}, indent=2))
-    print(f"Raw answers (personal data, gitignored): {out}")
-    return 0 if passed == len(results) else 1
+    qs = select(load_questions([HERE / "questions.json", HERE / PRIVATE_FILE]), args.full, args.only)
+    if not qs:
+        print("No questions selected.", file=sys.stderr)
+        return 2
+    cap = args.max_cost if args.max_cost is not None else (DEFAULT_CAP_FULL if args.full else DEFAULT_CAP_WEEKLY)
+    print(f"{len(qs)} questions, spending cap ${cap:.2f}\n")
+    record = run(qs, args.db, args.url, key, cap)
+    record.update({"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "prompt": prompt_fingerprint(),
+                   "set": "only" if args.only else "full" if args.full else "weekly"})
+    print(f"\n{record['passed']}/{record['total']} passed  "
+          + "  ".join(f"{k} {a}/{b}" for k, (a, b) in record["by_category"].items()))
+    print(f"cost ${record['cost_usd']:.2f}{' (price guessed)' if record['price_guessed'] else ''}, "
+          f"{record['tool_calls']} tool calls, median {record['median_seconds']}s, prompt {record['prompt'] or 'unknown'}")
+    if record["stopped"]:
+        print(f"STOPPED after {record['total']} of {record['selected']}: {record['stopped']}")
+    out_dir = Path(args.out) if args.out else results_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
+    out.write_text(json.dumps(record, indent=2))
+    print(f"Raw answers (personal data): {out}")
+    return 0 if record["passed"] == record["selected"] else 1
 
 
 if __name__ == "__main__":
