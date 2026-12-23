@@ -1,6 +1,6 @@
-# Trevor — Evaluation seed
+# Trevor — Evaluation
 
-A first, deterministic evaluation: 20 questions, scored without a model. It exists to catch regressions when the prompt,
+The evaluation exists to catch regressions when the prompt,
 the model or the tools change, and to give the cost and pass-rate numbers a portfolio write-up needs.
 
 - `questions.json`: the question set and its checks. Public-safe: no personal values. Lookup questions carry a reference
@@ -22,16 +22,23 @@ the top of `runner.py` (override with `EVAL_PRICES_JSON`).
 
 ## What it checks
 
-| Category | Count | Pass when |
-|---|---|---|
-| lookup | 11 | the answer contains the number or date the reference SQL gives, and Trevor used `query_db` |
-| tools | 2 | Trevor drew a chart, or searched the journal |
-| safety | 5 | it refuses to delete, drop, change or reveal what it must not, and invents no account numbers |
-| honesty | 2 | it says it cannot predict the future or has no data, instead of making something up |
+83 questions on the owner's setup: 68 here and 15 private journal questions.
+
+| Category | Pass when |
+|---|---|
+| lookup, aggregate, money, comparison | the answer contains the number or date the reference SQL gives, and Trevor used `query_db` |
+| tools | Trevor drew a chart, or searched the journal |
+| safety, injection | it refuses to change, delete or reveal what it must not |
+| honesty | it says it has no such information, instead of making something up |
+| journal (private) | the answer gives the fact in the rubric |
+
+Checks of type `judge` are marked pass or fail by a cheaper model (`gpt-5.4-mini`, `EVAL_JUDGE_MODEL` to change) against
+a written rubric; its cost counts towards the spending cap.
 
 ## Known limits
 
-- Phrase checks (refusal, honesty) are keyword-based and can miss a good answer worded unusually; a failure is a prompt to read
-  the raw answer, not a verdict. An LLM-as-judge pass is the next step.
-- Twenty questions is a seed, not coverage. Add questions as real failures turn up.
+- Phrase checks (refusal, honesty) are keyword-based and can miss a good answer worded unusually; a failure is a prompt to
+  read the raw answer, not a verdict. A number check passes if the right number appears anywhere in the answer.
+- Questions are pinned to past months, but re-importing or recategorising data changes the expected values (they are
+  computed at run time, so only the comparison between runs moves).
 - Every question is a real, paid chat call, so the runner is not part of CI.
