@@ -17,7 +17,8 @@ docker exec trevor python /evals/runner.py --full      # every question (cap $5.
 docker exec trevor python /evals/runner.py --only days_total,flights --max-cost 0.20
 ```
 
-The full set is never run automatically. Cost is worked out from the token counts `/chat` returns and the list prices at
+`POST /evals/weekly` (API key) runs the weekly set and returns counts only; TravelNet calls it each Monday. It is skipped
+once the month's runs, by hand or scheduled, reach `EVAL_MONTHLY_BUDGET_USD` (4.00). The full set is never run automatically. Cost is worked out from the token counts `/chat` returns and the list prices at
 the top of `runner.py` (override with `EVAL_PRICES_JSON`).
 
 ## What it checks

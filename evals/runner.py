@@ -188,7 +188,7 @@ def ask(url: str, key: str, question: str) -> dict:
     return r.json()
 
 
-def run(qs: list[dict], db: str, url: str, key: str, max_cost: float, ask_fn=ask, judge_fn=openai_judge) -> dict:
+def run(qs: list[dict], db: str, url: str, key: str, max_cost: float, ask_fn=ask, judge_fn=openai_judge, quiet=False) -> dict:
     """Ask and score each question, stopping before the spending cap. Returns the run record."""
     results, spent, dearest, stopped = [], 0.0, 0.0, ""
     started = time.time()
@@ -221,7 +221,8 @@ def run(qs: list[dict], db: str, url: str, key: str, max_cost: float, ask_fn=ask
         results.append({"id": q["id"], "category": q["category"], "passed": ok, "why": "" if ok else why,
                         "seconds": seconds, "cost_usd": round(cost, 5), "usage": usage,
                         "tools": [s.get("tool") for s in reply.get("steps", [])], "answer": reply.get("response", "")})
-        print(f"{'PASS' if ok else 'FAIL'}  {q['id']:<24} ${cost:.3f}  {'' if ok else why}", flush=True)
+        if not quiet:                               # "why" can hold an expected value: never into a server log
+            print(f"{'PASS' if ok else 'FAIL'}  {q['id']:<24} ${cost:.3f}  {'' if ok else why}", flush=True)
         if reply.get("response") and not usage:
             stopped = "Trevor returned no token counts, so the spending cap cannot be enforced (is it up to date?)"
             break
@@ -251,6 +252,27 @@ def results_dir() -> Path:
     return STATE_DIR / "evals" if STATE_DIR.is_dir() else HERE / "results"
 
 
+def run_set(key: str, db: str, full: bool = False, only: str = "", max_cost: float | None = None,
+            url: str = "http://127.0.0.1:8300", out: str = "", quiet: bool = True) -> dict:
+    """Run one set of questions and save the record. The record's "file" is where the raw answers went."""
+    qs = select(load_questions([HERE / "questions.json", HERE / PRIVATE_FILE]), full, only)
+    if not qs:
+        raise ValueError("no questions selected")
+    cap = max_cost if max_cost is not None else (DEFAULT_CAP_FULL if full else DEFAULT_CAP_WEEKLY)
+    if not quiet:
+        print(f"{len(qs)} questions, spending cap ${cap:.2f}\n")
+    record = run(qs, db, url, key, cap, quiet=quiet)
+    now = datetime.now(timezone.utc)
+    record.update({"at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "prompt": prompt_fingerprint(),
+                   "set": "only" if only else "full" if full else "weekly"})
+    out_dir = Path(out) if out else results_dir()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"{now.strftime('%Y%m%dT%H%M%SZ')}.json"
+    path.write_text(json.dumps(record, indent=2))
+    record["file"] = str(path)
+    return record
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=os.environ.get("DB_PATH", "/data/travel.db"), help="database the reference SQL reads")
@@ -264,26 +286,18 @@ def main(argv=None) -> int:
     if not key:
         print("Set TREVOR_API_KEY.", file=sys.stderr)
         return 2
-    qs = select(load_questions([HERE / "questions.json", HERE / PRIVATE_FILE]), args.full, args.only)
-    if not qs:
-        print("No questions selected.", file=sys.stderr)
+    try:
+        record = run_set(key, args.db, args.full, args.only, args.max_cost, args.url, args.out, quiet=False)
+    except ValueError as e:
+        print(e, file=sys.stderr)
         return 2
-    cap = args.max_cost if args.max_cost is not None else (DEFAULT_CAP_FULL if args.full else DEFAULT_CAP_WEEKLY)
-    print(f"{len(qs)} questions, spending cap ${cap:.2f}\n")
-    record = run(qs, args.db, args.url, key, cap)
-    record.update({"at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "prompt": prompt_fingerprint(),
-                   "set": "only" if args.only else "full" if args.full else "weekly"})
     print(f"\n{record['passed']}/{record['total']} passed  "
           + "  ".join(f"{k} {a}/{b}" for k, (a, b) in record["by_category"].items()))
     print(f"cost ${record['cost_usd']:.2f}{' (price guessed)' if record['price_guessed'] else ''}, "
           f"{record['tool_calls']} tool calls, median {record['median_seconds']}s, prompt {record['prompt'] or 'unknown'}")
     if record["stopped"]:
         print(f"STOPPED after {record['total']} of {record['selected']}: {record['stopped']}")
-    out_dir = Path(args.out) if args.out else results_dir()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.json"
-    out.write_text(json.dumps(record, indent=2))
-    print(f"Raw answers (personal data): {out}")
+    print(f"Raw answers (personal data): {record['file']}")
     return 0 if record["passed"] == record["selected"] else 1
 
 

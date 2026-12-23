@@ -20,6 +20,7 @@ from api.journal import router as journal_router
 from api.docs import router as docs_router
 from api.insights import router as insights_router
 from api.audit import router as audit_router
+from api.evals import router as evals_router
 import audit
 
 configure_logging()
@@ -103,6 +104,7 @@ app.include_router(journal_router, prefix="/journal", tags=["journal"])
 app.include_router(docs_router, prefix="/help", tags=["help"])   # POST /help/ask; /docs is FastAPI's own API page
 app.include_router(insights_router, prefix="/insights", tags=["insights"])
 app.include_router(audit_router, prefix="/audit", tags=["audit"])
+app.include_router(evals_router, prefix="/evals", tags=["evals"])
 
 
 @app.middleware("http")
