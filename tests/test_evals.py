@@ -110,7 +110,7 @@ def test_reference_sql_runs_on_an_empty_schema_shape():
     c = sqlite3.connect(":memory:")
     for ddl in ("daily_summary (date, steps, sleep_hours, resting_hr, country, country_code, spend_gbp)", "flights (distance_km, duration_mins, departed_at)",
                 "workouts (name, start_ts)", "known_places (id, deleted_at, merged_into)", "journal_entries (id)", "journal_visible (id)",
-                "state_of_mind (id)", "photos_visible (taken_at, local_date)",
+                "state_of_mind (id)", "periods (start_date)", "photos_visible (taken_at, local_date)",
                 "transactions (transaction_type, is_internal, state, amount_gbp, category, timestamp)"):
         c.execute("CREATE TABLE " + ddl)
     for q in QS:
