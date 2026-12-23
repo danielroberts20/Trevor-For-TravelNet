@@ -14,10 +14,12 @@ as a query API. This also means Trevor can run independently of TravelNet.
 """
 
 import re
+import secrets
 import sqlite3
 import sqlparse
 import logging
 import time
+from functools import partial
 import contextvars
 
 import audit
@@ -93,31 +95,67 @@ DENIED_COLUMNS = frozenset({
 })
 
 
+# Shadow views. SQLite tells the authorizer only the NAME of the view (or CTE) behind a read, so trusting a view's own
+# name would let a query define `WITH journal_visible AS (SELECT text FROM journal_entries)` and be believed. Each
+# connection therefore copies the guarded views under a random name the model cannot know, and only that name may read
+# the base tables. TEMP views with the public names sit on top, so the model's SQL is unchanged.
+# `transactions` is shadowed the same way to hide the account's balance id, which Wise rows carry in `source`.
+_GUARDED_VIEWS = (JOURNAL_VIEW, PHOTOS_VIEW)
+_VIEW_BODY = re.compile(r"(?is)^\s*CREATE\s+VIEW\s+[\w\"`\[\]]+\s+AS\s+(.*)$")
+_MASKED_SOURCE = ("CASE WHEN source GLOB '[0-9][0-9][0-9][0-9][0-9]*_[A-Z][A-Z][A-Z]' "
+                  "THEN 'wise_' || substr(source, -3) ELSE source END AS source")
+
+
+def _shadow_views(conn: sqlite3.Connection) -> str:
+    """Create the shadow views on this connection (before the authorizer is set). Returns their random prefix."""
+    nonce = "_g" + secrets.token_hex(8)
+    definitions = conn.execute("SELECT name, sql FROM main.sqlite_master WHERE type = 'view' AND name IN (?, ?)",
+                               _GUARDED_VIEWS).fetchall()
+    for name, sql in definitions:
+        body = _VIEW_BODY.match(sql)
+        if not body:            # leave the view unshadowed: its base tables then stay unreadable
+            logger.warning("Could not read the definition of %s; it is not available", name)
+            continue
+        conn.execute(f"CREATE TEMP VIEW {nonce}_{name} AS {body.group(1)}")
+        conn.execute(f"CREATE TEMP VIEW {name} AS SELECT * FROM {nonce}_{name}")
+    columns = [r[1] for r in conn.execute("PRAGMA main.table_info(transactions)")]
+    if "source" in columns:
+        select = ", ".join(_MASKED_SOURCE if c == "source" else f'"{c}"' for c in columns)
+        conn.execute(f"CREATE TEMP VIEW {nonce}_transactions AS SELECT {select} FROM main.transactions")
+        conn.execute(f"CREATE TEMP VIEW transactions AS SELECT * FROM {nonce}_transactions")
+    return nonce
+
+
 # The tables the current query read, for the audit counts (app/audit.py): names only, set by query().
 _touched: contextvars.ContextVar = contextvars.ContextVar("db_touched", default=None)
 
 
-def _authorizer(action, arg1, arg2, dbname, source):
-    verdict = _decide(action, arg1, arg2, dbname, source)
-    if action == sqlite3.SQLITE_READ and verdict != sqlite3.SQLITE_DENY and arg1 and not arg1.lower().startswith("sqlite_"):
+def _authorizer(action, arg1, arg2, dbname, source, nonce=""):
+    verdict = _decide(action, arg1, arg2, dbname, source, nonce)
+    if (action == sqlite3.SQLITE_READ and verdict != sqlite3.SQLITE_DENY and arg1
+            and not arg1.lower().startswith("sqlite_") and not (nonce and arg1.startswith(nonce))):
         seen = _touched.get()
         if seen is not None:
             seen.add(arg1.lower())
     return verdict
 
 
-def _decide(action, arg1, arg2, dbname, source):
+def _decide(action, arg1, arg2, dbname, source, nonce):
     if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_FUNCTION, sqlite3.SQLITE_RECURSIVE):
         return sqlite3.SQLITE_OK
     if action == sqlite3.SQLITE_READ:
         table = (arg1 or "").lower()
+        if table in ("sqlite_temp_master", "sqlite_temp_schema"):
+            return sqlite3.SQLITE_DENY           # would reveal the shadow views' random names
+        if nonce and table.startswith(nonce):
+            return sqlite3.SQLITE_OK
         if table in DENIED_TABLES:
             return sqlite3.SQLITE_DENY
         # SQLite also reports a column-less read when it merely scans a table (count(*), SELECT 1, and the scan behind a
         # view). No column value is read, so the only thing it can reveal is a row count; every real column
         # (including rowid) is reported separately and checked below.
         if table in VIEW_ONLY_TABLES:
-            if arg2 and (source or "").lower() != VIEW_ONLY_TABLES[table]:
+            if arg2 and (not nonce or (source or "").lower() != f"{nonce}_{VIEW_ONLY_TABLES[table]}"):
                 return sqlite3.SQLITE_DENY
             return sqlite3.SQLITE_OK
         if table.startswith("sqlite_"):          # the schema tables (sqlite_master): the model is shown the schema
@@ -126,6 +164,10 @@ def _decide(action, arg1, arg2, dbname, source):
             return sqlite3.SQLITE_DENY           # allow-list: unknown or new tables are refused by default
         if arg2 and (table, arg2.lower()) in DENIED_COLUMNS:
             return sqlite3.SQLITE_IGNORE         # reads as NULL
+        # The unmasked balance id: only the shadow view may read it from the real table.
+        if table == "transactions" and (arg2 or "").lower() == "source" and dbname == "main" \
+                and (source or "") != f"{nonce}_transactions":
+            return sqlite3.SQLITE_IGNORE
         return sqlite3.SQLITE_OK
     return sqlite3.SQLITE_DENY       # nothing but reads: no writes, PRAGMA, ATTACH, ...
 
@@ -170,7 +212,8 @@ def open_readonly() -> sqlite3.Connection:
 def _get_conn(replica: bool = False) -> sqlite3.Connection:
     conn = open_replica() if replica else open_readonly()
     conn.row_factory = sqlite3.Row
-    conn.set_authorizer(_authorizer)
+    nonce = _shadow_views(conn)
+    conn.set_authorizer(partial(_authorizer, nonce=nonce))
     return conn
 
 

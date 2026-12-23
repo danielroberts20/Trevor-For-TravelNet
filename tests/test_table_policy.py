@@ -409,3 +409,40 @@ def test_schema_shows_the_journal_view_and_not_the_base_table(journal_db):
     schema = db_client.get_schema()
     assert "-- journal_visible" in schema and "-- journal_entries\n" not in schema
     assert "import_key" not in schema.split("-- journal_visible")[1].split("\n\n")[0]
+
+
+# A view's name proves nothing: SQLite reports a CTE of the same name to the authorizer just like the view.
+
+@pytest.mark.parametrize("sql", [
+    "WITH photos_visible AS (SELECT comment FROM photo_comments) SELECT * FROM photos_visible",
+    "WITH photos_visible AS (SELECT comment FROM main.photo_comments) SELECT * FROM photos_visible",
+    "WITH photos_visible AS MATERIALIZED (SELECT file_path FROM photo_metadata) SELECT * FROM photos_visible",
+    "SELECT comment FROM main.photo_comments",
+    "SELECT name, sql FROM sqlite_temp_master",
+])
+def test_a_query_cannot_pose_as_a_guarded_view(db, sql):
+    out = db_client.query(sql)
+    assert out["rows"] == [] and "error" in out
+
+
+def test_the_guarded_view_still_reads_normally_and_hides_private_comments(db):
+    out = db_client.query("SELECT comment FROM photos_visible ORDER BY photo_id")
+    assert "error" not in out and out["rows"] == [["shared: best coffee"], [None]]
+
+
+def test_the_wise_balance_id_is_never_returned(db):
+    c = sqlite3.connect(db)
+    c.executescript("""
+        DROP TABLE transactions;
+        CREATE TABLE transactions (id TEXT, amount REAL, source TEXT, bank TEXT, raw TEXT);
+        INSERT INTO transactions VALUES ('a', -1, '12345678_GBP', 'Wise', 'x'), ('b', -2, 'revolut', 'Revolut', 'y');
+    """)
+    c.close()
+    out = db_client.query("SELECT source, raw FROM transactions ORDER BY id")
+    assert out["rows"] == [["wise_GBP", None], ["revolut", None]]
+    for sql in ("SELECT * FROM transactions", "SELECT source FROM main.transactions", "SELECT substr(source, 1, 8) FROM transactions",
+                "WITH transactions AS (SELECT source FROM main.transactions) SELECT * FROM transactions",
+                "SELECT id FROM transactions WHERE source LIKE '1234%'"):
+        assert "12345678" not in str(db_client.query(sql)), sql
+    assert db_client.query("SELECT id FROM transactions WHERE source LIKE '1234%'")["rows"] == []
+    assert db_client.query("SELECT COUNT(*) FROM transactions WHERE source LIKE '%_GBP'")["rows"] == [[1]]
