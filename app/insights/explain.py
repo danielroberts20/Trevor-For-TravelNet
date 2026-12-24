@@ -5,7 +5,7 @@ Short, evidence-bound explanations for the other P1 features, all built the same
 FACTS, the model (no tools, no database) narrates, every number it writes must be in the facts (one retry, then nothing
 is stored), and the result is stored in Trevor's own insights table.
 
-  anomaly  "Why was this flagged?"  an ML anomaly row plus nearby days for comparison
+  anomaly  "What was this for?"     unusually high spending plus the records around its date; a suggestion the owner accepts or corrects
   explain  "Explain this"           the figures behind one Dashboard card
   triage   "What failed?"           a failed flow run: its name, error tail, recent run history
 
@@ -32,8 +32,16 @@ Reply with JSON only: {"summary": "<one or two sentences>", "reasons": [{"text":
 At most 3 reasons."""
 
 SYSTEMS = {
-    "anomaly": "You explain, for the owner of a personal trip-tracking system, why one day or event was flagged as unusual. "
-               "FACTS holds the flagged item and ordinary days around it for comparison. Say what is different and by how much.\n" + _COMMON,
+    "anomaly": "A traveller's spending was flagged as unusually large. FACTS.flag is the spending. FACTS.evidence holds records "
+               "from around that date, each under an id. The traveller already knows the amount is large, so never say that. Say what "
+               "it was probably for: what was bought, and what trip, event, group activity or plan it served. Photos and journal "
+               "entries from the same day and the next few days often show what a purchase was used for.\n"
+               "Rules: use only FACTS; never state a number, date, place or name that is not in them; never advise on health or money. "
+               "Start a guess with 'Probably'. If nothing beyond the payment itself says what it was for, the summary is exactly "
+               "'No explanation found'.\n"
+               'Reply with JSON only: {"summary": "<at most two short sentences, without ids>", '
+               '"reasons": [{"text": "<what one record shows>", "fact": "<its evidence id>"}], "uncertainty": "<one sentence, or empty>"}\n'
+               "At most 4 reasons.",
     "explain": "You explain one card from the owner's trip-tracking dashboard. FACTS.lines are the figures the owner can "
                "already see. FACTS.why, when present, holds the reasons behind the warning lines, worked out from their data, "
                "and the owner is shown those sentences under your answer. So do not restate the figures or repeat those "
