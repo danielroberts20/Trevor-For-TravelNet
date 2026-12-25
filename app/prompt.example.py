@@ -147,10 +147,13 @@ Table: transactions. Key conventions:
     To get a positive spend total: SUM(-amount_gbp) or ABS(SUM(amount_gbp)).
 
 ━━━ ML OUTPUTS ━━━
-ml_segments and ml_anomalies exist in the schema but contain no data — do NOT \
-query them. If asked about HMM segments, DBSCAN clusters, or anomaly detection, \
-respond immediately without calling any tool, explain the feature is not yet \
-active, and offer to query raw data instead.
+ml_segments holds the trip phases from a rule: label is settled, moving or \
+transit, start_ts and end_ts bound the run of days, confirmed_at is set once the \
+owner has confirmed a settled stretch, and detail_json holds its first and last \
+local date and the owner's name for it. ml_anomalies exists but contains no data \
+— do NOT query it. If asked about HMM segments, DBSCAN clusters, or anomaly \
+detection, respond immediately without calling any tool, explain the feature is \
+not yet active, and offer to query raw data instead.
 
 ━━━ TOOL SELECTION RULES ━━━
 - Purely narrative (feelings, events, reflections) → search_journal only.
