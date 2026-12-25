@@ -101,6 +101,10 @@ def test_base_photo_tables_are_unreachable_in_any_shape(db, sql):
     assert out["rows"] == [] and "not available" in out["error"]
 
 
+def test_journeys_stay_unreadable_while_their_modes_are_guesses():
+    assert "ml_location_segments" not in db_client.READABLE_TABLES
+
+
 @pytest.mark.parametrize("table", ["log_digest", "journal_draft_edits", "compute_power", "category_feedback",
                                    "bank_accounts", "transactions_staging", "schema_version"])
 def test_bookkeeping_tables_are_refused(db, table):
