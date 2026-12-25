@@ -82,7 +82,8 @@ READABLE_TABLES = frozenset({
     "transactions", "fx_rates", "cost_of_living", "weather_daily", "weather_hourly", "place_weather",
     # derived ML outputs
     "ml_anomalies", "ml_causal_graph", "ml_destination_profiles", "ml_location_clusters",
-    "ml_location_cluster_members", "ml_location_segments", "ml_segments",
+    "ml_location_cluster_members", "ml_segments",
+    # ml_location_segments is left out on purpose: journey modes are guesses from speed until the model is proven (L11)
 }) | READABLE_ML_TABLES
 
 # Columns the model never needs and that hold other people's details: the raw bank row (card holder name, card last
