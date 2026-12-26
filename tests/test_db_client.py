@@ -107,3 +107,23 @@ class TestGetSchemaContent:
         journeys_comment_pos = result.index("-- journeys")
         journeys_create_pos  = result.index("CREATE TABLE journeys")
         assert journeys_comment_pos < journeys_create_pos
+
+
+def test_short_night_answers_are_readable_but_other_labels_are_not(tmp_path):
+    path = tmp_path / "labels.db"
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE ml_labels (kind TEXT, ref_key TEXT, value TEXT);"
+        "CREATE VIEW sleep_night_labels AS SELECT ref_key AS night, value AS issue FROM ml_labels WHERE kind = 'low_sleep';"
+        "INSERT INTO ml_labels VALUES ('low_sleep', '2031-03-10', 'watch_died'), ('other', '2031-03-11', 'private');")
+    conn.commit()
+    conn.close()
+    conn = sqlite3.connect(path)
+    nonce = db_client._shadow_views(conn)
+    conn.set_authorizer(lambda *a: db_client._authorizer(*a, nonce=nonce))
+    assert conn.execute("SELECT * FROM sleep_night_labels").fetchall() == [("2031-03-10", "watch_died")]
+    for sql in ("SELECT value FROM ml_labels", "SELECT * FROM main.sleep_night_labels",
+                "WITH sleep_night_labels AS (SELECT value FROM ml_labels) SELECT * FROM sleep_night_labels"):
+        with pytest.raises(sqlite3.DatabaseError):
+            conn.execute(sql).fetchall()
+    conn.close()
