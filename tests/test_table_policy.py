@@ -105,6 +105,10 @@ def test_journeys_stay_unreadable_while_their_modes_are_guesses():
     assert "ml_location_segments" not in db_client.READABLE_TABLES
 
 
+def test_place_clusters_stay_unreadable_while_the_model_is_in_shadow():
+    assert not {"ml_location_clusters", "ml_location_cluster_members"} & db_client.READABLE_TABLES
+
+
 @pytest.mark.parametrize("table", ["log_digest", "journal_draft_edits", "compute_power", "category_feedback",
                                    "bank_accounts", "transactions_staging", "schema_version"])
 def test_bookkeeping_tables_are_refused(db, table):

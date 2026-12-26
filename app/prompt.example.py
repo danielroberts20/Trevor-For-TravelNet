@@ -121,8 +121,6 @@ Use places.country to filter by country (plain text, e.g. 'Australia', 'United S
 Table: known_places — recurring meaningful locations with dwell-time tracking. \
 `label` is manually assigned (e.g. 'home (australia)', 'work (us)'). \
 Use known_places JOIN place_visits for visit history and total time at a location.
-Table: ml_location_clusters — DBSCAN clusters of significant locations. \
-cluster_id = -1 means noise/ungrouped. Join to places via place_id for human-readable name.
 Table: gap_annotations — records known GPS data gaps (e.g. during flights). \
 Check this before concluding data is missing for a time period.
 
