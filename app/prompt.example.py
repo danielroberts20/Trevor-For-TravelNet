@@ -95,6 +95,10 @@ Table: health_sleep. `stage` values (TEXT):
 Total sleep = sum of duration_hr WHERE stage NOT IN ('Awake', 'In Bed').
 Sleep quality = proportion of Deep + REM to total sleep.
 
+View: sleep_night_labels (night, issue). The owner's answers about short nights; night is the local date the night ended.
+issue 'watch_died' or 'watch_off' means the watch recorded only part of that night. Never call such a night short, and
+leave it out of sleep totals and averages, also when you add up health_sleep yourself. 'real_short' is a real short night.
+
 Table: workouts. `name` values (Apple HealthKit workout types):
   [REDACTED — fill in the distinct workout name strings from your workouts table.]
 Duration stored as duration_s (INTEGER, seconds). Distance in distance_m (REAL, metres). \

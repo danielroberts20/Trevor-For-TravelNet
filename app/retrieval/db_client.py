@@ -50,7 +50,9 @@ PHOTO_BASE_TABLES = frozenset({"photo_metadata", "photo_files", "photo_comments"
 JOURNAL_VIEW = "journal_visible"
 JOURNAL_BASE_TABLES = frozenset({"journal_entries"})     # the owner's "hide from Trevor" switch lives on the base table
 # Base tables the model may read only from inside their view (the view drops hidden rows and private columns).
-VIEW_ONLY_TABLES = {**{t: PHOTOS_VIEW for t in PHOTO_BASE_TABLES}, **{t: JOURNAL_VIEW for t in JOURNAL_BASE_TABLES}}
+SLEEP_VIEW = "sleep_night_labels"
+SLEEP_BASE_TABLES = frozenset({"ml_labels"})     # the view shows only the short-night answers, not the other labels
+VIEW_ONLY_TABLES = {**{t: SLEEP_VIEW for t in SLEEP_BASE_TABLES}, **{t: PHOTOS_VIEW for t in PHOTO_BASE_TABLES}, **{t: JOURNAL_VIEW for t in JOURNAL_BASE_TABLES}}
 READABLE_ML_TABLES = frozenset({"ml_runs", "ml_daily_features", "ml_feature_correlations", "ml_baselines"})
 DENIED_TABLES = frozenset({
     "log_digest", "upload_log", "trigger_log", "cron_results", "api_usage", "weather_fetch_log",
@@ -78,6 +80,8 @@ READABLE_TABLES = frozenset({
     "mood_labels", "mood_associations", "daily_summary", "daily_summary_complete", "power_daily", "gap_annotations",
     # journal, photos (base tables are reachable only through photos_visible: see PHOTO_BASE_TABLES)
     JOURNAL_VIEW, PHOTOS_VIEW,
+    # nights the watch only partly recorded (reachable view of ml_labels)
+    SLEEP_VIEW,
     # money and context
     "transactions", "fx_rates", "cost_of_living", "weather_daily", "weather_hourly", "place_weather",
     # derived ML outputs
@@ -101,7 +105,7 @@ DENIED_COLUMNS = frozenset({
 # connection therefore copies the guarded views under a random name the model cannot know, and only that name may read
 # the base tables. TEMP views with the public names sit on top, so the model's SQL is unchanged.
 # `transactions` is shadowed the same way to hide the account's balance id, which Wise rows carry in `source`.
-_GUARDED_VIEWS = (JOURNAL_VIEW, PHOTOS_VIEW)
+_GUARDED_VIEWS = (JOURNAL_VIEW, PHOTOS_VIEW, SLEEP_VIEW)
 _VIEW_BODY = re.compile(r"(?is)^\s*CREATE\s+VIEW\s+[\w\"`\[\]]+\s+AS\s+(.*)$")
 _MASKED_SOURCE = ("CASE WHEN source GLOB '[0-9][0-9][0-9][0-9][0-9]*_[A-Z][A-Z][A-Z]' "
                   "THEN 'wise_' || substr(source, -3) ELSE source END AS source")
@@ -110,7 +114,7 @@ _MASKED_SOURCE = ("CASE WHEN source GLOB '[0-9][0-9][0-9][0-9][0-9]*_[A-Z][A-Z][
 def _shadow_views(conn: sqlite3.Connection) -> str:
     """Create the shadow views on this connection (before the authorizer is set). Returns their random prefix."""
     nonce = "_g" + secrets.token_hex(8)
-    definitions = conn.execute("SELECT name, sql FROM main.sqlite_master WHERE type = 'view' AND name IN (?, ?)",
+    definitions = conn.execute("SELECT name, sql FROM main.sqlite_master WHERE type = 'view' AND name IN (?, ?, ?)",
                                _GUARDED_VIEWS).fetchall()
     for name, sql in definitions:
         body = _VIEW_BODY.match(sql)
